@@ -279,6 +279,7 @@
   @keyframes glass-close {
     to { opacity: 0; transform: translate(var(--glass-x), var(--glass-y)) scale(.85); }
   }
+  #teamChatWorkspace[hidden], #teamChatCompose[hidden], #teamChatConversation[hidden], #teamChatRecipientLabel[hidden], #teamChatSubjectLabel[hidden] { display: none !important; }
   body.attendance-public > :not(#attendancePublic) { display: none !important; }
   #attendancePublicForm[hidden], #attendanceDashboard[hidden] { display: none !important; }
   #authScreen > .win-mica { background: var(--glass-panel); border-radius: 20px; }
@@ -569,6 +570,7 @@
           <!-- BARRA DE PESTAÑAS CON PESTAÑA COMPLETADOS -->
 
 
+              <button type="button" id="teamChatButton" onclick="openTeamChat()" class="touch-target px-3 py-1.5 rounded-xl bg-white/90 border border-slate-300 text-xs font-semibold text-slate-700"><i class="ph-bold ph-chats-circle" aria-hidden="true"></i> Chat</button>
           <button type="button" id="glassToolsToggle" aria-controls="glassActions" aria-expanded="false" class="glass-tools-toggle touch-target rounded-full px-3 text-xs font-bold">
             <i class="ph-bold ph-toolbox" aria-hidden="true"></i> Herramientas
           </button>
@@ -1414,7 +1416,7 @@
           <button id="btnReopenClaimHeader" onclick="reopenCaseAsClaim(currentDetailId)" class="hidden px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center gap-1 shadow-sm animate-pulse">
             <i class="ph-bold ph-arrow-counter-clockwise text-sm"></i> Reabrir por Reclamo (Urgente)
           </button>
-          <button onclick="focusCaseChat()" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm">
+          <button onclick="openTeamChat(currentDetailId)" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 shadow-sm">
             <i class="ph-bold ph-chats-circle text-sm"></i> Chat
           </button>
           <button onclick="exportSingleCaseWord()" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-800 text-xs font-bold flex items-center gap-1">
@@ -1708,39 +1710,6 @@
               </select>
             </div>
             <input type="range" id="dProgressRange" min="0" max="100" step="5" onchange="updateTaskProgressQuick(this.value)" class="w-full accent-[#004B93]" />
-          </div>
-
-          <div id="caseChatSection" class="bg-indigo-50/75 rounded-2xl p-4 border-2 border-indigo-200 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h4 class="text-xs font-extrabold uppercase text-indigo-950 flex items-center gap-1.5">
-                  <i class="ph-bold ph-chats-circle text-indigo-600 text-base"></i> Mensajería Interna
-                </h4>
-                <p id="chatAssigneeHint" class="text-[11px] text-indigo-800 font-medium"></p>
-              </div>
-              <div class="flex items-center bg-indigo-200/70 p-1 rounded-xl text-[11px] font-bold">
-                <button type="button" onclick="switchChatChannel('general')" id="btnChatGeneral" class="px-3 py-1 rounded-lg bg-white text-indigo-900 shadow-sm transition">
-                  Chat Equipo
-                </button>
-                <button type="button" onclick="switchChatChannel('coordinadores')" id="btnChatCoords" class="hidden px-3 py-1 rounded-lg text-indigo-900 hover:bg-white/60 transition flex items-center gap-1">
-                  <i class="ph-bold ph-lock-key text-amber-600"></i> Privado Coordinadores
-                </button>
-              </div>
-            </div>
-            <div id="coordChannelBanner" class="hidden bg-amber-100/90 border border-amber-300 text-amber-950 px-3 py-2 rounded-xl text-[11px] font-semibold">
-              Canal Privado Exclusivo de Coordinadores y Administrador (excluido de correos e informes).
-            </div>
-            <div id="dChatMessagesList" class="space-y-2.5 max-h-52 overflow-y-auto bg-white/85 p-3 rounded-xl border border-indigo-100"></div>
-            <form onsubmit="sendCaseChatMessage(event)" class="space-y-2">
-              <div class="flex gap-2">
-                <input type="text" id="newChatMsgInput" required placeholder="Escribe un mensaje..." class="flex-1 px-3.5 py-2 rounded-xl border border-indigo-300 bg-white text-xs sm:text-sm" />
-                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Enviar</button>
-              </div>
-              <label class="inline-flex items-center gap-2 text-xs text-indigo-900 font-semibold cursor-pointer">
-                <input type="checkbox" id="notifyAssigneeOnChat" checked class="w-4 h-4 accent-indigo-600" />
-                <span id="notifyChatLabel">Notificar por correo electrónico al responsable</span>
-              </label>
-            </form>
           </div>
 
           <div class="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3">
@@ -2188,6 +2157,58 @@
     </div>
   </div>
 
+  <dialog id="teamChatDialog" aria-labelledby="teamChatTitle" class="m-auto w-[calc(100%-1.5rem)] max-w-5xl max-h-[90dvh] overflow-y-auto rounded-2xl p-5 text-slate-900">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 id="teamChatTitle" class="text-xl font-extrabold">Chat</h2>
+      <form method="dialog"><button class="rounded-xl border px-3 py-2 text-sm">Cerrar chat</button></form>
+    </div>
+    <p id="teamChatStatus" role="status" class="text-sm mb-2"></p>
+    <div id="teamChatGoogle" class="mb-2"></div>
+    <div id="teamChatWorkspace" hidden>
+      <div class="grid gap-4 md:grid-cols-[minmax(220px,1fr)_minmax(0,2fr)]">
+        <section class="rounded-2xl border p-3 space-y-2" aria-labelledby="teamChatThreadsTitle">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 id="teamChatThreadsTitle" class="font-bold">Conversaciones</h3>
+            <button type="button" id="teamChatNew" class="rounded-lg btn-accent px-3 py-2 text-sm font-bold">Nuevo chat</button>
+          </div>
+          <label class="block text-sm">Tipo<select id="teamChatFilter" class="block w-full rounded-lg border p-2">
+            <option value="">Todas</option><option value="case">Por caso</option><option value="team">Grupo sin caso</option>
+            <option value="caseTeam">Grupo sobre un caso</option><option value="direct">Personales</option><option value="private">Privadas</option>
+          </select></label>
+          <label class="block text-sm">Caso<select id="teamChatCaseFilter" class="block w-full rounded-lg border p-2"></select></label>
+          <div id="teamChatThreads" class="space-y-1 max-h-64 overflow-auto"></div>
+        </section>
+        <section class="min-w-0 rounded-2xl border p-3 space-y-2">
+          <form id="teamChatCompose" class="space-y-2" hidden>
+            <h3 class="font-bold">Nueva conversación</h3>
+            <label class="block text-sm">Escribir a<select name="kind" class="block w-full rounded-lg border p-2">
+              <option value="direct">Un encargado o usuario</option><option value="team">Todos · Grupo</option><option value="private">Privado · Solo tú y el destinatario</option>
+            </select></label>
+            <label id="teamChatRecipientLabel" class="block text-sm">Destinatario<select name="recipient" class="block w-full rounded-lg border p-2"></select></label>
+            <label class="block text-sm">Caso opcional<select name="caseId" class="block w-full rounded-lg border p-2"></select></label>
+            <label id="teamChatSubjectLabel" class="block text-sm">Asunto<input name="subject" maxlength="120" class="block w-full rounded-lg border p-2"></label>
+            <label class="block text-sm">Mensaje<textarea name="text" required maxlength="4000" rows="3" class="block w-full rounded-lg border p-2"></textarea></label>
+            <button type="submit" class="rounded-lg btn-accent px-3 py-2 text-sm font-bold">Enviar mensaje</button>
+          </form>
+          <div id="teamChatConversation" hidden>
+            <h3 id="teamChatConversationTitle" class="font-bold break-words"></h3>
+            <p id="teamChatAudience" class="text-sm"></p>
+            <div id="teamChatMessages" class="max-h-72 overflow-y-auto space-y-2 my-3"></div>
+            <form id="teamChatReplyForm" class="space-y-2">
+              <label class="block text-sm">Responder<textarea name="text" required maxlength="4000" rows="2" class="block w-full rounded-lg border p-2"></textarea></label>
+              <button type="submit" class="rounded-lg btn-accent px-3 py-2 text-sm font-bold">Enviar respuesta</button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>
+    <details class="rounded-xl border p-3 mt-4">
+      <summary class="cursor-pointer font-bold text-sm">Historial anterior de los casos</summary>
+      <label class="block text-sm mt-2">Caso<select id="teamChatArchiveCase" class="block w-full rounded-lg border p-2"></select></label>
+      <div id="teamChatArchive" class="space-y-2 max-h-56 overflow-y-auto mt-2"></div>
+    </details>
+  </dialog>
+
   <dialog id="caseQuickDialog" aria-labelledby="caseQuickTitle" class="m-auto w-[calc(100%-1.5rem)] max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl p-5 text-slate-900">
     <div class="flex flex-wrap items-start justify-between gap-2 mb-4">
       <div class="min-w-0"><p id="caseQuickCode" class="text-xs font-bold text-accent"></p><h2 id="caseQuickTitle" class="text-lg font-bold break-words"></h2></div>
@@ -2632,7 +2653,6 @@
     let activeTab = "board";
     let currentDetailId = null;
     let currentTrainingSubTab = "general";
-    let currentChatChannel = "general";
     let calDate = new Date();
     let isMobileMode = window.innerWidth < 768;
     let pendingRegTemp = null;
@@ -3631,7 +3651,7 @@
       refreshNotificationsUI();
     }
 
-    function logoutSession() { document.getElementById("caseQuickDialog").close(); caseQuickId = ""; pdReset(); attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
+    function logoutSession() { teamChatToken = ""; teamChatEl("teamChatDialog").close(); clearTeamChatView(); document.getElementById("caseQuickDialog").close(); caseQuickId = ""; pdReset(); attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
     function isCurrentAdmin() { return currentSession && currentSession.role === "Administrador"; }
     function isCoordinatorOrAdmin() { return currentSession && (currentSession.role === "Administrador" || currentSession.role === "Coordinador"); }
     function updatePendingBadge() { const badge = document.getElementById("pendingUsersBadge"); const count = (state.pendingUsers || []).length; if (count > 0 && isCurrentAdmin()) { badge.textContent = count; badge.classList.remove("hidden"); } else badge.classList.add("hidden"); }
@@ -5374,7 +5394,6 @@
 
     function openDetailModal(id) {
       currentDetailId = id;
-      currentChatChannel = "general";
       const t = state.tasks.find(x => x.id === id);
       if (!t) return;
       const isSoporte = (t.mode || "soporte") === "soporte";
@@ -5406,7 +5425,6 @@
       document.getElementById("clientPortalPanel").classList.add("hidden");
       document.getElementById("formalEmailPanel").classList.add("hidden");
       document.getElementById("btnDeleteTask").classList.toggle("hidden", !isCurrentAdmin());
-      document.getElementById("btnChatCoords").classList.toggle("hidden", !isCoordinatorOrAdmin());
 
       const assignee = members.find(u => u.id === t.assigneeId);
 
@@ -5481,7 +5499,6 @@
       document.getElementById("dProgressRange").value = t.progress || 0;
       document.getElementById("dProgressVal").textContent = (t.progress || 0) + "%";
       document.getElementById("dDriveFolderBtn").href = t.driveFolderUrl || "https://drive.google.com";
-      switchChatChannel("general");
       renderDetailMedia(t);
       renderInternalNotes(t);
       document.getElementById("detailModal").classList.remove("hidden");
@@ -5549,10 +5566,275 @@
     function addClientNote(e) { e.preventDefault(); const t = state.tasks.find(x => x.id === currentDetailId); const txt = document.getElementById("newClientNoteText").value.trim(); if (t && txt) { if (!Array.isArray(t.clientNotes)) t.clientNotes = []; t.clientNotes.push({ date: new Date().toLocaleString(), text: txt }); document.getElementById("newClientNoteText").value = ""; saveLocalAndCloud(); renderClientNotes(t); } }
     function renderClientNotes(t) { document.getElementById("dClientNotesList").innerHTML = (t.clientNotes || []).map(n => `<div class="p-2 bg-emerald-50 rounded text-xs"><strong>${escapeHtml(n.date)}</strong>: ${escapeHtml(n.text)}</div>`).join(""); }
 
-    function focusCaseChat() { document.getElementById("caseChatSection").scrollIntoView({ behavior: "smooth" }); }
-    function switchChatChannel(channel) { currentChatChannel = channel; document.getElementById("coordChannelBanner").classList.toggle("hidden", channel !== "coordinadores"); const t = state.tasks.find(x => x.id === currentDetailId); if (t) renderCaseChatMessages(t); }
-    function renderCaseChatMessages(t) { const msgs = currentChatChannel === "coordinadores" ? (t.coordinatorMessages || []) : (t.chatMessages || []); document.getElementById("dChatMessagesList").innerHTML = msgs.length === 0 ? `<p class="text-xs text-slate-400 text-center py-2">Sin mensajes aún.</p>` : msgs.map(m => `<div class="p-2.5 rounded-xl bg-slate-100 text-xs"><strong>${escapeHtml(m.senderName)}</strong> (${escapeHtml(m.date)}): ${escapeHtml(m.text)}</div>`).join(""); }
-    function sendCaseChatMessage(e) { e.preventDefault(); const t = state.tasks.find(x => x.id === currentDetailId); const inp = document.getElementById("newChatMsgInput"); if (!t || !inp.value.trim()) return; const text = inp.value.trim(); const entry = { senderId: currentSession.id, senderName: currentSession.name, date: new Date().toLocaleString(), text }; if (currentChatChannel === "coordinadores") t.coordinatorMessages.push(entry); else { t.chatMessages.push(entry); pushActivityNotification({ area: t.mode || "soporte", targetType: "case", targetId: t.id, message: `💬 ${currentSession.name} comentó en ${t.caseId}: "${text.substring(0, 60)}"` }); } inp.value = ""; saveLocalAndCloud(); renderCaseChatMessages(t); }
+    const teamChatEl = id => document.getElementById(id);
+    let teamChatToken = "";
+    let teamChatPeople = [];
+    let teamChatThreads = [];
+    let teamChatThread = null;
+    let teamChatDefaultCase = "";
+    let teamChatBusy = false;
+    let teamChatTimer;
+    let teamChatGeneration = 0;
+
+    function teamChatStatus(text) { teamChatEl("teamChatStatus").textContent = text; }
+
+    async function teamChatCall(action, fields = {}) {
+      const session = currentSession;
+      const response = await fetch(SCRIPT_URL,{ method:"POST", body:JSON.stringify({...fields, action, token:teamChatToken}), signal:AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error("No se pudo conectar con Chat.");
+      const result = await response.json();
+      if (!session || currentSession !== session) throw new Error("La sesión cambió.");
+      if (result.status !== "ok") throw new Error(result.message || "Actualiza la implementación de Apps Script para usar Chat.");
+      if (result.actor && result.actor.id !== session.id) {
+        teamChatToken = "";
+        throw new Error("Verifica la cuenta de Google vinculada a tu usuario de AutoTech.");
+      }
+      return result;
+    }
+
+    async function teamChatWork(work, quiet = false) {
+      if (teamChatBusy || !currentSession || !teamChatEl("teamChatDialog").open) return;
+      const generation = teamChatGeneration;
+      teamChatBusy = true;
+      if (!quiet) teamChatStatus("Cargando chat…");
+      try { await work(); }
+      catch (error) {
+        if (generation !== teamChatGeneration || !teamChatEl("teamChatDialog").open) return;
+        teamChatStatus(error.message);
+        if (/verificación de Google venció|cuenta de Google vinculada/.test(error.message)) {
+          teamChatToken = "";
+          teamChatEl("teamChatWorkspace").hidden = true;
+          await teamChatSignIn().catch(error => teamChatStatus(error.message));
+        }
+      } finally {
+        if (generation === teamChatGeneration) teamChatBusy = false;
+      }
+    }
+
+    function teamChatCases(select, empty, selected) {
+      const cases = state.tasks.slice().reverse().map(task => new Option([task.caseId,task.title].filter(Boolean).join(" · "),task.id));
+      select.replaceChildren(new Option(empty,""),...cases);
+      select.value = cases.some(option => option.value === selected) ? selected : "";
+    }
+
+    async function openTeamChat(caseId = "") {
+      if (!currentSession || teamChatEl("teamChatDialog").open) return;
+      teamChatDefaultCase = caseId;
+      teamChatEl("teamChatWorkspace").hidden = true;
+      teamChatEl("teamChatGoogle").replaceChildren();
+      teamChatCases(teamChatEl("teamChatArchiveCase"),"Selecciona un caso",caseId);
+      renderTeamChatArchive();
+      teamChatEl("teamChatDialog").showModal();
+      await teamChatWork(async () => {
+        if (teamChatToken) await teamChatEnter();
+        else await teamChatSignIn();
+      });
+    }
+
+    async function teamChatSignIn() {
+      const generation = teamChatGeneration;
+      const config = await teamChatCall("teamChatConfig");
+      await loadVisionGoogleLibrary();
+      if (generation !== teamChatGeneration || !teamChatEl("teamChatDialog").open) return;
+      const slot = teamChatEl("teamChatGoogle");
+      slot.replaceChildren();
+      teamChatStatus("Verifica con tu cuenta de Google vinculada a AutoTech para usar Chat.");
+      google.accounts.id.initialize({client_id:config.clientId,callback:result => {
+        if (generation !== teamChatGeneration || !currentSession || !teamChatEl("teamChatDialog").open) return;
+        teamChatToken = result.credential;
+        teamChatWork(teamChatEnter);
+      }});
+      google.accounts.id.renderButton(slot,{theme:"outline",text:"signin_with",locale:"es"});
+    }
+
+    async function teamChatEnter() {
+      const generation = teamChatGeneration;
+      await refreshTeamChat();
+      if (generation !== teamChatGeneration || !teamChatEl("teamChatDialog").open) return;
+      teamChatEl("teamChatWorkspace").hidden = false;
+      teamChatEl("teamChatGoogle").replaceChildren();
+      teamChatEl("teamChatFilter").value = "";
+      teamChatCases(teamChatEl("teamChatCaseFilter"),"Todos los casos",teamChatDefaultCase);
+      renderTeamChatList();
+      showTeamChatCompose();
+      clearInterval(teamChatTimer);
+      teamChatTimer = setInterval(() => {
+        if (!document.hidden && teamChatToken) teamChatWork(() => refreshTeamChat(true),true);
+      },20000);
+    }
+
+    async function refreshTeamChat(updateThread=false) {
+      const generation = teamChatGeneration;
+      const result = await teamChatCall("teamChatList");
+      if (generation !== teamChatGeneration || !teamChatEl("teamChatDialog").open) return;
+      teamChatPeople = result.people;
+      teamChatThreads = result.threads;
+      renderTeamChatList();
+      if (updateThread && teamChatThread) {
+        const summary = teamChatThreads.find(thread => thread.id === teamChatThread.id);
+        if (summary && summary.updated !== teamChatThread.updated) {
+          const loaded = await teamChatCall("teamChatRead",{threadId:summary.id});
+          if (generation === teamChatGeneration) renderTeamChatThread(loaded.thread);
+        }
+      }
+      teamChatStatus("");
+    }
+
+    function teamChatAudience(thread) {
+      if (thread.kind === "team") return thread.caseId ? "Grupo sobre un caso" : "Grupo";
+      const name = teamChatPeople.find(person => person.id === thread.members.find(id => id !== currentSession.id))?.name || "Otro participante";
+      return `${thread.kind === "private" ? "Privado" : "Personal"} · ${name}`;
+    }
+
+    function renderTeamChatList() {
+      const list = teamChatEl("teamChatThreads");
+      const filter = teamChatEl("teamChatFilter").value;
+      const caseId = teamChatEl("teamChatCaseFilter").value;
+      const matches = teamChatThreads.filter(thread => {
+        if (caseId && thread.caseId !== caseId) return false;
+        if (filter === "case") return Boolean(thread.caseId);
+        if (filter === "caseTeam") return thread.kind === "team" && Boolean(thread.caseId);
+        if (filter === "team") return thread.kind === "team" && !thread.caseId;
+        return !filter || thread.kind === filter;
+      });
+      const focused = document.activeElement?.dataset.thread;
+      list.replaceChildren();
+      if (!matches.length) list.textContent = "No hay conversaciones para este filtro.";
+      for (const thread of matches) {
+        const button = attendanceButton(`${thread.caseLabel || thread.subject} · ${teamChatAudience(thread)}`,() => teamChatWork(async () => {
+          const generation = teamChatGeneration;
+          const result = await teamChatCall("teamChatRead",{threadId:thread.id});
+          if (generation !== teamChatGeneration) return;
+          teamChatEl("teamChatReplyForm").reset();
+          renderTeamChatThread(result.thread);
+          teamChatStatus("");
+        }));
+        button.dataset.thread = thread.id;
+        button.className = "block w-full rounded-lg border p-2 text-sm text-left break-words";
+        list.append(button);
+        if (focused === thread.id) button.focus({preventScroll:true});
+      }
+    }
+
+    function showTeamChatCompose() {
+      const form = teamChatEl("teamChatCompose");
+      teamChatThread = null;
+      form.reset();
+      const type = teamChatEl("teamChatFilter").value;
+      if (["team","private"].includes(type)) form.elements.kind.value = type;
+      if (type === "caseTeam") form.elements.kind.value = "team";
+      const recipients = teamChatPeople.filter(person => person.id !== currentSession.id).map(person => new Option(person.name,person.id));
+      form.elements.recipient.replaceChildren(new Option("Elige un destinatario",""),...recipients);
+      teamChatCases(form.elements.caseId,"Sin caso",teamChatEl("teamChatCaseFilter").value || teamChatDefaultCase);
+      teamChatEl("teamChatConversation").hidden = true;
+      form.hidden = false;
+      updateTeamChatCompose();
+    }
+
+    function updateTeamChatCompose() {
+      const form = teamChatEl("teamChatCompose");
+      const withRecipient = form.elements.kind.value !== "team";
+      const withSubject = !form.elements.caseId.value;
+      teamChatEl("teamChatRecipientLabel").hidden = !withRecipient;
+      teamChatEl("teamChatSubjectLabel").hidden = !withSubject;
+      form.elements.recipient.required = withRecipient;
+      form.elements.subject.required = withSubject;
+    }
+
+    function teamChatMessage(list, message, historical=false) {
+      const item = document.createElement("article");
+      item.className = "rounded-lg border p-2 text-sm break-words";
+      const headline = document.createElement("p");
+      headline.className = "font-semibold text-xs";
+      const date = historical ? message.date : new Date(message.date).toLocaleString("es-PY",{timeZone:"America/Asuncion"});
+      headline.textContent = `${message.senderName || "Usuario"} · ${date || ""}`;
+      const text = document.createElement("p");
+      text.className = "whitespace-pre-wrap";
+      text.textContent = message.text;
+      item.append(headline,text);
+      list.append(item);
+    }
+
+    function renderTeamChatThread(thread) {
+      teamChatThread = thread;
+      teamChatEl("teamChatCompose").hidden = true;
+      teamChatEl("teamChatConversation").hidden = false;
+      teamChatEl("teamChatConversationTitle").textContent = thread.caseLabel || thread.subject;
+      teamChatEl("teamChatAudience").textContent = teamChatAudience(thread) + (thread.kind === "team" ? " · Equipo autorizado" : " · Solo participantes");
+      const list = teamChatEl("teamChatMessages");
+      list.replaceChildren();
+      thread.messages.forEach(message => teamChatMessage(list,message));
+      list.scrollTop = list.scrollHeight;
+    }
+
+    function renderTeamChatArchive() {
+      const caseId = teamChatEl("teamChatArchiveCase").value;
+      const task = state.tasks.find(item => item.id === caseId);
+      const list = teamChatEl("teamChatArchive");
+      list.replaceChildren();
+      const messages = task?.chatMessages || [];
+      const coordinators = isCoordinatorOrAdmin() ? task?.coordinatorMessages || [] : [];
+      if (!messages.length && !coordinators.length) list.textContent = "Sin mensajes anteriores para mostrar.";
+      for (const [label,entries] of [["Equipo",messages],["Coordinadores",coordinators]]) {
+        if (!entries.length) continue;
+        const title = document.createElement("p");
+        title.textContent = label;
+        title.className = "font-bold text-sm";
+        list.append(title);
+        entries.forEach(message => teamChatMessage(list,message,true));
+      }
+    }
+
+    function clearTeamChatView() {
+      clearInterval(teamChatTimer);
+      teamChatGeneration++;
+      teamChatBusy = false;
+      teamChatThread = null;
+      teamChatPeople = [];
+      teamChatThreads = [];
+      for (const id of ["teamChatMessages","teamChatThreads","teamChatGoogle","teamChatArchive"]) teamChatEl(id).replaceChildren();
+      teamChatEl("teamChatCompose").reset();
+      teamChatEl("teamChatReplyForm").reset();
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      teamChatEl("teamChatDialog").addEventListener("close",() => { if (!teamChatEl("teamChatDialog").open) clearTeamChatView(); });
+      teamChatEl("teamChatFilter").addEventListener("change",renderTeamChatList);
+      teamChatEl("teamChatCaseFilter").addEventListener("change",renderTeamChatList);
+      teamChatEl("teamChatArchiveCase").addEventListener("change",renderTeamChatArchive);
+      teamChatEl("teamChatNew").addEventListener("click",showTeamChatCompose);
+      teamChatEl("teamChatCompose").addEventListener("change",updateTeamChatCompose);
+      for (const [id,action] of [["teamChatCompose","teamChatCreate"],["teamChatReplyForm","teamChatReply"]]) {
+        const form = teamChatEl(id);
+        let retryId = "", previousPayload = "";
+        form.addEventListener("submit",event => {
+          event.preventDefault();
+          teamChatWork(async () => {
+            const generation = teamChatGeneration;
+            const fields = Object.fromEntries(new FormData(form));
+            if (action === "teamChatReply") fields.threadId = teamChatThread?.id;
+            const key = JSON.stringify(fields);
+            if (key !== previousPayload || !retryId) retryId = crypto.randomUUID();
+            previousPayload = key;
+            const result = await teamChatCall(action,{...fields,messageId:retryId});
+            if (generation !== teamChatGeneration) return;
+            retryId = "";
+            form.reset();
+            renderTeamChatThread(result.thread);
+            const summary = {...result.thread};
+            delete summary.messages;
+            teamChatThreads = [summary,...teamChatThreads.filter(thread => thread.id !== summary.id)];
+            if (action === "teamChatCreate") {
+              teamChatEl("teamChatFilter").value = "";
+              teamChatEl("teamChatCaseFilter").value = summary.caseId;
+            }
+            renderTeamChatList();
+            teamChatStatus("Mensaje enviado.");
+          });
+        });
+      }
+    });
+
     let caseQuickId = "";
 
     function openCaseQuickView(id) {

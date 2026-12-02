@@ -2042,6 +2042,10 @@
           <button onclick="closeModal('hotlineRequestsModal')" class="p-1.5 rounded-lg hover:bg-red-200/70"><i class="ph-bold ph-x"></i></button>
         </div>
       </div>
+      <div class="px-5 pt-3 space-y-2">
+        <p id="hotlineSheetsStatus" role="status" class="text-sm"></p>
+        <div id="hotlineSheetsLogin"></div>
+      </div>
       <div id="hotlineRequestsList" class="p-5 space-y-4 max-h-[80vh] overflow-y-auto"></div>
     </div>
   </div>
@@ -3316,7 +3320,6 @@
     let firebaseRevision;
     let firebaseFullReadAt = 0;
     let firebaseAccountsReadAt = 0;
-    let firebaseInboxLoaded = false;
 
     async function readFirebaseSyncNode(path, signal) {
       const response = await firebaseFetch(`${FIREBASE_DB_URL}/${path}`, { signal, cache: "no-store" });
@@ -3440,14 +3443,13 @@
         };
         const readAccounts = force || now-firebaseAccountsReadAt >= FIREBASE_LEGACY_REFRESH;
         const readDirectory = node => readAccounts ? readFirebaseSyncNode(node + ".json",signal) : undefined;
-        const [board, inbox, pending, users, admin] = await Promise.allSettled([
-          readBoard(), readHotlineSummaries(signal,force), readDirectory("pendingUsers"),
+        const [board, pending, users, admin] = await Promise.allSettled([
+          readBoard(), readDirectory("pendingUsers"),
           readDirectory("approvedUsers"), readDirectory("adminConfig")
         ]);
         const objApp = board.value ? JSON.parse(JSON.stringify(board.value)) : board.value;
         const objPend = pending.value, objUsers = users.value, objAdmin = admin.value;
         if (generation !== saveGeneration) return;
-        if (Array.isArray(inbox.value)) { state.hotlineRequests = inbox.value; firebaseInboxLoaded = true; }
         if (readAccounts && [pending,users,admin].every(result => result.status === "fulfilled")) firebaseAccountsReadAt = now;
         if (pending.status === "fulfilled" && readAccounts) state.pendingUsers = objPend && typeof objPend === "object" ? Object.values(objPend) : [];
         let boardChanged = false;
@@ -3543,6 +3545,7 @@
       if (!currentSession || document.hidden) return;
       syncFirebaseRealtime(false);
       syncTeamCalendar();
+      if (hotlineStaffToken) void refreshHotlineSheets(false);
     }
     setInterval(syncVisibleFirebase,FIREBASE_SYNC_INTERVAL);
     document.addEventListener("visibilitychange",syncVisibleFirebase);
@@ -3902,17 +3905,121 @@
       }).join("") : '<p class="text-xs text-slate-400 text-center py-6">No hay tareas pendientes en esta vista.</p>';
     }
 
-    function openHotlineRequestsModal() {
+    let hotlineStaffToken = "";
+    let hotlineLegacyRequests = [];
+    let hotlineSheetsRequests = [];
+    let hotlineLegacyReadAt = 0;
+    let hotlineSheetsRefresh;
+
+    function mergeHotlineInbox() {
+      const rows = new Map(hotlineLegacyRequests.map(item=>[item.id,item]));
+      for (const item of hotlineSheetsRequests) rows.set(item.id,item);
+      state.hotlineRequests = [...rows.values()].sort((a,b)=>String(b.id).localeCompare(String(a.id)));
+      updateHotlineBadge();
       renderHotlineRequestsList();
-      document.getElementById("hotlineRequestsModal").classList.remove("hidden");
+      if (currentDetailId) {
+        const task = state.tasks.find(item=>item.id===currentDetailId);
+        if (task?.sourceHotlineId && !document.getElementById("detailModal").classList.contains("hidden")) renderDetailMedia(task);
+      }
+    }
+
+    async function hotlineSheetsCall(action,fields = {}) {
       const session = currentSession;
+      const response = await fetch(SCRIPT_URL,{method:"POST",body:JSON.stringify({action,token:hotlineStaffToken,...fields}),signal:AbortSignal.timeout(60000)});
+      if (!response.ok) throw new Error("No se pudo conectar con Sheets y Drive.");
+      const result = await response.json();
+      if (!session || session !== currentSession) throw new Error("La sesión cambió.");
+      if (result.status === "denied" || result.actorId && result.actorId !== session.id) {
+        hotlineStaffToken = "";
+        hotlineSheetsRequests = [];
+        mergeHotlineInbox();
+        throw new Error("Elige la cuenta de Google vinculada a tu usuario de AutoTech.");
+      }
+      if (result.status !== "ok") throw new Error(result.message || "Actualiza Apps Script para activar Hotline en Sheets.");
+      return result;
+    }
+
+    async function refreshHotlineSheets(showStatus = true) {
+      if (!hotlineStaffToken || hotlineSheetsRefresh) return;
+      const status = document.getElementById("hotlineSheetsStatus");
+      hotlineSheetsRefresh = hotlineSheetsCall("hotlineSheetsList");
+      try {
+        const result = await hotlineSheetsRefresh;
+        hotlineSheetsRequests = result.requests || [];
+        mergeHotlineInbox();
+        document.getElementById("hotlineSheetsLogin").replaceChildren();
+        if (showStatus) status.textContent = "Solicitudes de Sheets actualizadas.";
+      } catch (error) {
+        if (currentSession && showStatus) status.textContent = error.message;
+        if (currentSession && !hotlineStaffToken && !document.getElementById("hotlineRequestsModal").classList.contains("hidden")) {
+          void signInHotlineSheets();
+        }
+      } finally { hotlineSheetsRefresh = undefined; }
+    }
+
+    async function signInHotlineSheets() {
+      const session = currentSession;
+      const slot = document.getElementById("hotlineSheetsLogin");
+      const status = document.getElementById("hotlineSheetsStatus");
+      try {
+        const {clientId} = await hotlineSheetsCall("hotlineSheetsConfig");
+        await loadVisionGoogleLibrary();
+        if (session !== currentSession || document.getElementById("hotlineRequestsModal").classList.contains("hidden")) return;
+        slot.replaceChildren();
+        status.textContent = "Verifica tu cuenta de Google para consultar las solicitudes de Sheets.";
+        google.accounts.id.initialize({client_id:clientId,callback:result => {
+          if (session !== currentSession || document.getElementById("hotlineRequestsModal").classList.contains("hidden")) return;
+          hotlineStaffToken = result.credential;
+          void refreshHotlineSheets();
+        }});
+        google.accounts.id.renderButton(slot,{theme:"outline",text:"signin_with",locale:"es"});
+      } catch (error) { if (session === currentSession) status.textContent = error.message; }
+    }
+
+    function openHotlineRequestsModal() {
+      const session = currentSession;
+      if (!session) return;
+      document.getElementById("hotlineRequestsModal").classList.remove("hidden");
+      renderHotlineRequestsList();
+      if (hotlineStaffToken) void refreshHotlineSheets();
+      else void signInHotlineSheets();
+      if (Date.now()-hotlineLegacyReadAt < 300000) return;
       readHotlineSummaries(AbortSignal.timeout(15000),true).then(requests => {
         if (currentSession !== session) return;
-        state.hotlineRequests = requests;
-        updateHotlineBadge();
-        renderHotlineRequestsList();
-      }).catch(() => showToast("No se pudo actualizar la bandeja de Hotline.","warning"));
+        hotlineLegacyRequests = requests;
+        hotlineLegacyReadAt = Date.now();
+        mergeHotlineInbox();
+      }).catch(() => {});
     }
+
+    async function moveHotlineIntoCase(task,button) {
+      if (!currentSession || !task.sourceHotlineId) return;
+      if (!hotlineStaffToken) {
+        showToast("Verifica tu cuenta en Soporte Solicitado y vuelve a mover las fotos.","warning");
+        return;
+      }
+      if (button) button.disabled = true;
+      try {
+        await driveSave;
+        const result = await hotlineSheetsCall("hotlineSheetsCopy",{requestId:task.sourceHotlineId,caseTaskId:task.id});
+        const current = state.tasks.find(item=>item.id===task.id);
+        if (!current) return;
+        current.driveFolderId = result.folderId;
+        current.driveFolderUrl = result.folderUrl;
+        current.media ||= [];
+        const existing = new Set(current.media.map(item=>item.driveFileId));
+        for (const item of result.evidence) if (!existing.has(item.driveFileId)) current.media.push(item);
+        current.hotlineEvidenceCopied = true;
+        saveLocalAndCloud();
+        if (currentDetailId === current.id) {
+          document.getElementById("dDriveFolderBtn").href = current.driveFolderUrl;
+          renderDetailMedia(current);
+        }
+        showToast("Fotos movidas al caso. La solicitud conserva los accesos directos.","success");
+      } catch (error) { showToast(error.message,"warning"); }
+      finally { if (button) button.disabled = false; }
+    }
+
     function renderHotlineRequestsList() {
       const box = document.getElementById("hotlineRequestsList");
       const list = state.hotlineRequests || [];
@@ -3989,8 +4096,8 @@
         if (!response.ok || !["ok", "retry", "error"].includes(result.status)) throw new Error("Sin confirmación");
         const updated = await readHotlineSummary(request.id,AbortSignal.timeout(10000)).catch(() => null);
         if (updated) {
-          state.hotlineRequests = state.hotlineRequests.map(item => item.id === updated.id ? updated : item);
-          renderHotlineRequestsList();
+          hotlineLegacyRequests = hotlineLegacyRequests.map(item => item.id === updated.id ? updated : item);
+          mergeHotlineInbox();
         }
         showToast(result.status === "ok" ? "Evidencias respaldadas en Drive" :
           result.message || "Algunas evidencias siguen pendientes", result.status === "ok" ? "success" : "warning");
@@ -4112,7 +4219,7 @@
       refreshNotificationsUI();
     }
 
-    function logoutSession() { trafficAdminToken = ""; document.getElementById("trafficAdminDialog").close(); document.getElementById("trafficAdminResults").replaceChildren(); document.getElementById("trafficAdminContent").hidden = true; teamChatToken = ""; teamChatEl("teamChatDialog").close(); clearTeamChatView(); document.getElementById("caseQuickDialog").close(); caseQuickId = ""; pdReset(); attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
+    function logoutSession() { hotlineStaffToken = ""; hotlineSheetsRequests = []; hotlineLegacyRequests = []; hotlineLegacyReadAt = 0; state.hotlineRequests = []; document.getElementById("hotlineRequestsList").replaceChildren(); document.getElementById("hotlineSheetsLogin").replaceChildren(); closeModal("hotlineRequestsModal"); trafficAdminToken = ""; document.getElementById("trafficAdminDialog").close(); document.getElementById("trafficAdminResults").replaceChildren(); document.getElementById("trafficAdminContent").hidden = true; teamChatToken = ""; teamChatEl("teamChatDialog").close(); clearTeamChatView(); document.getElementById("caseQuickDialog").close(); caseQuickId = ""; pdReset(); attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
     function isCurrentAdmin() { return currentSession && currentSession.role === "Administrador"; }
     function isCoordinatorOrAdmin() { return currentSession && (currentSession.role === "Administrador" || currentSession.role === "Coordinador"); }
     function updatePendingBadge() { const badge = document.getElementById("pendingUsersBadge"); const count = (state.pendingUsers || []).length; if (count > 0 && isCurrentAdmin()) { badge.textContent = count; badge.classList.remove("hidden"); } else badge.classList.add("hidden"); }
@@ -4939,7 +5046,7 @@
             hotlineMailSettings: mailSettings.hotlineMailSettings || {}, hotlineMailRevision: mailSettings.hotlineMailRevision || 0
           };
           if ((Number(data.state.contactsRevision) || 0) <= localContacts.contactsRevision) Object.assign(state, localContacts);
-          if (firebaseInboxLoaded || fbReq.length > 0) state.hotlineRequests = fbReq;
+          if (fbReq.length > 0) state.hotlineRequests = fbReq;
           if (fbPend.length > 0) state.pendingUsers = fbPend;
           if (fbUsers.length > 0) state.users = fbUsers;
           if (driveRevision < localTrash.trashRevision) Object.assign(state, localTrash);
@@ -5862,6 +5969,10 @@
       renderAll();
       showToast(`${caseId} creado y notificado`, "success");
 
+      if (newTask.sourceHotlineId && hotlineStaffToken) {
+        void moveHotlineIntoCase(newTask);
+        return;
+      }
       fetch(SCRIPT_URL, { method: "POST", body: JSON.stringify({ action: "createFolder", folderName: `${caseId} | ${newTask.title}` }) })
         .then(r => r.json()).then(d => { if (d.status === "ok") { newTask.driveFolderId = d.folderId; newTask.driveFolderUrl = d.folderUrl; saveLocalAndCloud(); } }).catch(() => {});
     }
@@ -6512,9 +6623,17 @@
       const own = Array.isArray(task.media) ? task.media.filter(Boolean) : [];
       const source = task.sourceHotlineId && state.hotlineRequests.find(request => request.id === task.sourceHotlineId);
       const fromHotline = hotlineEvidenceFiles(source).filter(item =>
-        !item.driveFileId || !own.some(media => media.driveFileId === item.driveFileId));
+        !item.driveFileId || !own.some(media => media.driveFileId === item.driveFileId || media.sourceHotlineFileId === item.driveFileId));
       const gallery = document.getElementById("dMediaGallery");
       renderMediaGallery(gallery, [...own, ...fromHotline.filter(item => item.url || item.viewUrl || item.driveFileId)]);
+      if (task.sourceHotlineId && !task.hotlineEvidenceCopied) {
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.className = "rounded-lg border border-slate-300 p-2 text-xs font-bold";
+        copy.textContent = "Mover fotos de Hotline al caso";
+        copy.onclick = () => moveHotlineIntoCase(task,copy);
+        gallery.append(copy);
+      }
       if (fromHotline.some(item => !item.url && !item.viewUrl && !item.driveFileId)) {
         const button = document.createElement("button");
         button.className = "rounded-lg border border-slate-300 p-2 text-xs font-bold";

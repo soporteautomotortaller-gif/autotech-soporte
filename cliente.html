@@ -210,9 +210,14 @@
           <h3 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
             <i class="ph-bold ph-clock-counter-clockwise text-[#004B93] text-lg"></i> Historial de Actualizaciones
           </h3>
+          <span id="refreshCaseStatus" role="status" class="text-xs"></span>
           <button onclick="refreshCaseData()" class="text-xs font-bold text-[#004B93] hover:underline flex items-center gap-1">
             <i class="ph-bold ph-arrows-clockwise"></i> Actualizar
           </button>
+        </div>
+        <div class="space-y-1">
+          <p id="vProgressText" class="text-xs font-bold"></p>
+          <progress id="vProgress" value="0" max="100" class="block w-full" aria-label="Avance del caso"></progress>
         </div>
         <div id="vTimeline" class="space-y-3"></div>
       </div>
@@ -230,7 +235,6 @@
   </main>
 
   <script>
-    const FIREBASE_DB_URL = "https://autotech-hotline-default-rtdb.firebaseio.com";
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLRN54nymuTe32fX-RMGRAlqj1QnQulYroAdG8KT-pPNlY6Hi9lPrNVYL1CBblF1ugPA/exec";
     const trafficPage = "cliente";
     const trafficQueuePrefix = "autotech_traffic_pending_v1:";
@@ -316,19 +320,6 @@
       window.addEventListener("pagehide",() => { void flushTraffic(true); });
       document.addEventListener("visibilitychange",() => { if (document.hidden) void flushTraffic(true); });
     }
-    async function firebaseFetch(url,options) {
-      measureTraffic(0,typeof options?.body === "string" ? new TextEncoder().encode(options.body).length : 0,1);
-      const response = await fetch(url,options);
-      const readText = response.text.bind(response);
-      response.text = async () => {
-        const data = await readText();
-        measureTraffic(new TextEncoder().encode(data).length,0,0);
-        return data;
-      };
-      response.json = async () => JSON.parse(await response.text());
-      return response;
-    }
-
     window.addEventListener("DOMContentLoaded",startTrafficReporting);
 
     let activeCaseId = "";
@@ -373,33 +364,29 @@
         btn.textContent = "Consultando estado...";
       }
       err.classList.add("hidden");
+      document.getElementById("refreshCaseStatus").textContent = "";
 
       try {
-        const res = await firebaseFetch(`${FIREBASE_DB_URL}/appState/tasks.json`);
-        const tasksData = await res.json();
-        const tasksList = Array.isArray(tasksData)
-          ? tasksData
-          : (tasksData && typeof tasksData === "object" ? Object.values(tasksData) : []);
-
-        const task = tasksList.find(t =>
-          t &&
-          String(t.caseId || "").toUpperCase() === caseId &&
-          t.clientPortal &&
-          t.clientPortal.enabled === true &&
-          String(t.clientPortal.token || "") === token
-        );
-
-        if (task) {
-          renderVehicleData(task);
+        const res = await fetch(SCRIPT_URL,{
+          method:"POST",body:JSON.stringify({action:"getPublicCase",caseId,token}),signal:AbortSignal.timeout(15000)
+        });
+        if (!res.ok) throw new Error("No se pudo consultar el caso");
+        const result = await res.json();
+        if (result.status === "ok" && result.vehicle) {
+          renderVehicleData(result.vehicle);
           document.getElementById("loginSection").classList.add("hidden");
           document.getElementById("trackingSection").classList.remove("hidden");
-        } else {
+        } else if (result.status === "not_found") {
+          document.getElementById("trackingSection").classList.add("hidden");
+          document.getElementById("loginSection").classList.remove("hidden");
           err.textContent = "No se encontró el caso o el enlace aún no está habilitado por el taller.";
           err.classList.remove("hidden");
-        }
+        } else throw new Error("El servicio no devolvió el seguimiento");
       } catch (e) {
         err.textContent = "Error de conexión. Verifica tu internet e intenta nuevamente.";
         err.classList.remove("hidden");
+        const refreshStatus = document.getElementById("refreshCaseStatus");
+        if (refreshStatus) refreshStatus.textContent = "No se pudo actualizar. Se muestra la última consulta.";
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -408,21 +395,35 @@
       }
     }
 
+    function safePublicMediaUrl(value) {
+      if (typeof value !== "string") return "";
+      return /^https:\/\/[^\s]+$/i.test(value) || /^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(value) ? value : "";
+    }
+
     function openImagePreview(url) {
-      const w = window.open("");
-      if (w) {
-        w.document.write(`<img src="${url}" style="max-width:100%; height:auto; display:block; margin:auto;" />`);
-      }
+      const source = safePublicMediaUrl(url);
+      if (!source) return;
+      if (/^https:/i.test(source)) { window.open(source,"_blank","noopener,noreferrer"); return; }
+      const preview = window.open("");
+      if (!preview) return;
+      preview.opener = null;
+      const image = preview.document.createElement("img");
+      image.src = source;
+      image.alt = "Evidencia del caso";
+      image.style.maxWidth = "100%";
+      preview.document.body.append(image);
     }
 
     function renderVehicleData(t) {
-      const portal = t.clientPortal || {};
-      const modelFull = `${t.brand || ""} ${t.vehicleModel || ""}`.trim() || "-";
+      const modelFull = t.model || "-";
 
       document.getElementById("vCaseBadge").textContent = t.caseId;
-      document.getElementById("vTitle").textContent = modelFull !== "-" ? modelFull : t.title;
-      document.getElementById("vClientGreeting").textContent = portal.clientName ? `Propietario / Contacto: ${portal.clientName}` : "";
+      document.getElementById("vTitle").textContent = modelFull !== "-" ? modelFull : "Seguimiento del vehículo";
+      document.getElementById("vClientGreeting").textContent = t.clientName ? `Propietario / Contacto: ${t.clientName}` : "";
 
+      const progress = Math.max(0,Math.min(100,Number(t.progress) || 0));
+      document.getElementById("vProgressText").textContent = `Avance: ${progress}%`;
+      document.getElementById("vProgress").value = progress;
       const statusBadge = document.getElementById("vStatusBadge");
       statusBadge.textContent = t.status;
       if (t.status === "Completado") {
@@ -438,12 +439,12 @@
       document.getElementById("vModel").textContent = modelFull;
       document.getElementById("vOr").textContent = t.orNumber || "-";
       document.getElementById("vWorkshop").textContent = t.workshop || "Automotor S.A.";
-      document.getElementById("vVin").textContent = t.vehicleVin || "-";
+      document.getElementById("vVin").textContent = t.vin || "-";
 
-      const advName = portal.advisorName || t.advisorName || "Asesor de Servicios";
+      const advName = t.advisorName || "Asesor de Servicios";
       document.getElementById("vAdvisorName").textContent = advName;
 
-      let phone = (portal.advisorWhatsapp || t.advisorWhatsapp || "").replace(/\D/g, "");
+      let phone = (t.advisorWhatsapp || "").replace(/\D/g, "");
       if (phone.startsWith("0")) phone = "595" + phone.substring(1);
 
       const waMsg = encodeURIComponent(`Hola ${advName}, te consulto por el seguimiento de mi vehículo (${modelFull} - ${t.caseId}).`);
@@ -457,7 +458,7 @@
       }
 
       const timeline = document.getElementById("vTimeline");
-      const notes = Array.isArray(t.clientNotes) ? t.clientNotes : [];
+      const notes = Array.isArray(t.notes) ? t.notes : [];
       if (notes.length === 0) {
         timeline.innerHTML = `<p class="text-xs text-slate-400">Tu vehículo se encuentra en evaluación técnica. Pronto publicaremos novedades aquí.</p>`;
       } else {
@@ -471,20 +472,32 @@
 
       const mediaSec = document.getElementById("mediaSection");
       const mediaGrid = document.getElementById("vMediaGrid");
-      const media = (t.media || []).filter(m => m.clientVisible === true);
-      if (media.length > 0) {
-        mediaSec.classList.remove("hidden");
-        mediaGrid.innerHTML = media.map(m => `
-          <div onclick="openImagePreview('${m.viewUrl || m.url}')" class="group block bg-slate-50 rounded-2xl p-2.5 border border-slate-200 hover:border-[#004B93] transition cursor-pointer">
-            <div class="aspect-video bg-slate-200 rounded-xl overflow-hidden mb-2 flex items-center justify-center">
-              <img src="${m.url}" alt="${escapeHtml(m.name)}" class="w-full h-full object-cover group-hover:scale-105 transition" />
-            </div>
-            <span class="text-xs font-bold text-slate-700 truncate block">${escapeHtml(m.name)}</span>
-          </div>
-        `).join("");
-      } else {
-        mediaSec.classList.add("hidden");
+      const media = Array.isArray(t.media) ? t.media : [];
+      mediaGrid.replaceChildren();
+      for (const item of media) {
+        const source = safePublicMediaUrl(item.url);
+        const preview = safePublicMediaUrl(item.viewUrl) || source;
+        if (!preview) continue;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "group block bg-slate-50 rounded-2xl p-2.5 border border-slate-200 hover:border-[#004B93] transition text-left";
+        button.addEventListener("click",() => openImagePreview(preview));
+        if (source) {
+          const image = document.createElement("img");
+          image.src = source;
+          image.alt = item.name || "Evidencia";
+          image.loading = "lazy";
+          image.className = "w-full aspect-video rounded-xl object-cover mb-2";
+          button.append(image);
+        }
+        const label = document.createElement("span");
+        label.className = "text-xs font-bold text-slate-700 truncate block";
+        label.textContent = item.name || "Ver evidencia";
+        button.append(label);
+        mediaGrid.append(button);
       }
+      mediaSec.classList.toggle("hidden",!mediaGrid.childElementCount);
+
     }
   </script>
 </body>

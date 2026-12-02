@@ -3026,20 +3026,97 @@
     function toggleDarkMode() { const isDark = document.body.classList.toggle("dark-theme"); localStorage.setItem("autotech_dark_mode", isDark ? "1" : "0"); document.getElementById("darkModeBtn").innerHTML = isDark ? `<i class="ph-bold ph-sun text-amber-400"></i>` : `<i class="ph-bold ph-moon"></i>`; }
     function showToast(msg, type = "info") { const box = document.getElementById("toastBox"); const el = document.createElement("div"); const colors = { success: "bg-emerald-600 text-white", warning: "bg-amber-600 text-white", info: "bg-slate-900 text-white" }; el.className = `px-4 py-3 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 ${colors[type] || colors.info}`; el.innerHTML = `<i class="ph-bold ph-info"></i> <span>${escapeHtml(msg)}</span>`; box.appendChild(el); setTimeout(() => el.remove(), 4500); }
 
-    async function syncFirebaseRealtime() {
+    const FIREBASE_SYNC_INTERVAL = 60_000;
+    const FIREBASE_LEGACY_REFRESH = 300_000;
+    let firebaseSyncInFlight;
+    let firebaseRevision;
+    let firebaseFullReadAt = 0;
+    let firebaseAccountsReadAt = 0;
+    let firebaseInboxLoaded = false;
+
+    async function readFirebaseSyncNode(path, signal) {
+      const response = await fetch(`${FIREBASE_DB_URL}/${path}`, { signal, cache: "no-store" });
+      if (response.ok === false) throw new Error("Firebase no disponible");
+      return response.json();
+    }
+
+    function compactHotlineRequest(request, id) {
+      const { hotlineTeamDelivery, summary: embeddedSummary, ...summary } = request;
+      summary.id ||= id;
+      summary.evidence = Array.isArray(summary.evidence) ? summary.evidence.filter(Boolean).map(item => {
+        const copy = { ...item };
+        for (const key of ["url", "viewUrl"]) if (/^data:/i.test(copy[key] || "")) delete copy[key];
+        return copy;
+      }) : [];
+      return summary;
+    }
+
+    async function readHotlineSummary(id, signal) {
+      const path = `hotlineRequests/${encodeURIComponent(id)}`;
+      const summary = await readFirebaseSyncNode(path + "/summary.json", signal);
+      if (summary?.summaryVersion === 1 && summary.id === id) return compactHotlineRequest(summary,id);
+      const request = await readFirebaseSyncNode(path + ".json", signal);
+      return request ? compactHotlineRequest(request,id) : null;
+    }
+
+    async function readHotlineSummaries(signal, force) {
+      const keys = await readFirebaseSyncNode("hotlineRequests.json?shallow=true", signal);
+      const cached = new Map(state.hotlineRequests.map(request => [request.id,request]));
+      const ids = Object.keys(keys || {}).sort().reverse();
+      const results = [];
+      // Bound concurrent reads for older inboxes that are opened for the first time.
+      for (let start = 0; start < ids.length; start += 8) {
+        const rows = await Promise.all(ids.slice(start,start+8).map(async id => {
+          const old = cached.get(id);
+          if (old && (!force || old.summaryVersion !== 1)) return old;
+          // Some legacy deployments or mocks return full objects to the shallow query.
+          if (keys[id] && typeof keys[id] === "object") return compactHotlineRequest(keys[id],id);
+          try { return await readHotlineSummary(id,signal); } catch (error) { return old || null; }
+        }));
+        results.push(...rows.filter(Boolean));
+      }
+      return results;
+    }
+
+    function syncFirebaseRealtime(force = true) {
+      if (firebaseSyncInFlight) {
+        return force ? firebaseSyncInFlight.then(() => syncFirebaseRealtime(true)) : firebaseSyncInFlight;
+      }
+      firebaseSyncInFlight = performFirebaseSync(force).finally(() => { firebaseSyncInFlight = undefined; });
+      return firebaseSyncInFlight;
+    }
+
+    async function performFirebaseSync(force) {
       const generation = saveGeneration;
       try {
         await firebaseSave;
         const signal = AbortSignal.timeout(10000);
-        const [resHr, resPend, resUsers, resAdmin, resApp] = await Promise.all([
-          fetch(`${FIREBASE_DB_URL}/hotlineRequests.json`, { signal }), fetch(`${FIREBASE_DB_URL}/pendingUsers.json`, { signal }),
-          fetch(`${FIREBASE_DB_URL}/approvedUsers.json`, { signal }), fetch(`${FIREBASE_DB_URL}/adminConfig.json`, { signal }),
-          fetch(`${FIREBASE_DB_URL}/appState.json`, { signal })
+        const now = Date.now();
+        const readBoard = async () => {
+          if (!force && now-firebaseFullReadAt < FIREBASE_LEGACY_REFRESH) {
+            const remoteRevision = await readFirebaseSyncNode("appState/syncRevision.json",signal);
+            if (remoteRevision === firebaseRevision || remoteRevision === null && firebaseRevision === undefined) return undefined;
+          }
+          return readFirebaseSyncNode("appState.json",signal);
+        };
+        const readAccounts = force || now-firebaseAccountsReadAt >= FIREBASE_LEGACY_REFRESH;
+        const readDirectory = node => readAccounts ? readFirebaseSyncNode(node + ".json",signal) : undefined;
+        const [board, inbox, pending, users, admin] = await Promise.allSettled([
+          readBoard(), readHotlineSummaries(signal,force), readDirectory("pendingUsers"),
+          readDirectory("approvedUsers"), readDirectory("adminConfig")
         ]);
-        const [objHr, objPend, objUsers, objAdmin, objApp] = await Promise.all([resHr.json(), resPend.json(), resUsers.json(), resAdmin.json(), resApp.json()]);
+        const objApp = board.value;
+        const objPend = pending.value, objUsers = users.value, objAdmin = admin.value;
         if (generation !== saveGeneration) return;
-        state.hotlineRequests = (objHr && typeof objHr === "object") ? Object.values(objHr).sort((a, b) => (b.id > a.id ? 1 : -1)) : [];
-        state.pendingUsers = (objPend && typeof objPend === "object") ? Object.values(objPend) : [];
+        if (Array.isArray(inbox.value)) { state.hotlineRequests = inbox.value; firebaseInboxLoaded = true; }
+        if (readAccounts && [pending,users,admin].every(result => result.status === "fulfilled")) firebaseAccountsReadAt = now;
+        if (pending.status === "fulfilled" && readAccounts) state.pendingUsers = objPend && typeof objPend === "object" ? Object.values(objPend) : [];
+        let boardChanged = false;
+        if (board.status === "fulfilled" && objApp !== undefined) {
+          firebaseFullReadAt = now;
+          boardChanged = Boolean(objApp?.syncRevision && objApp.syncRevision !== firebaseRevision);
+          firebaseRevision = objApp?.syncRevision;
+        }
         if (objUsers && typeof objUsers === "object") state.users = Object.values(objUsers);
         if (objAdmin && typeof objAdmin === "object" && objAdmin.id) state.adminConfig = { ...state.adminConfig, ...objAdmin };
         let trashChanged = false;
@@ -3072,7 +3149,8 @@
             state.tasks = objApp.tasks || [];
             state.todos = objApp.todos || [];
           } else if (cloudRevision === state.trashRevision) {
-            if (Array.isArray(objApp.tasks) && objApp.tasks.length > 0 && state.tasks.length === 0) state.tasks = objApp.tasks;
+            if (boardChanged && objApp.taskCount === 0) state.tasks = [];
+            else if (Array.isArray(objApp.tasks) && (boardChanged || state.tasks.length === 0)) state.tasks = objApp.tasks;
             if (Array.isArray(objApp.todos)) state.todos = objApp.todos;
           }
           if (Array.isArray(objApp.credentialsDb)) state.credentialsDb = objApp.credentialsDb;
@@ -3097,9 +3175,9 @@
         if (!document.getElementById("usersModal").classList.contains("hidden")) renderUsersModalLists();
         if (!document.getElementById("trainingPlanModal").classList.contains("hidden")) renderTrainingPlanModal();
         if (!document.getElementById("credentialsModal").classList.contains("hidden")) renderCredentialsTable();
-        if (trashChanged || contactsChanged) {
+        if (trashChanged || contactsChanged || boardChanged) {
           try { localStorage.setItem("autotech_state_v5", JSON.stringify({ ...state, hotlineRequests: [] })); } catch (e) {}
-          if (trashChanged && currentSession) {
+          if ((trashChanged || boardChanged) && currentSession) {
             if (currentDetailId && !state.tasks.some(t => t.id === currentDetailId)) closeModal("detailModal");
             renderAll();
             if (document.getElementById("trashModal").open) renderTrash();
@@ -3121,7 +3199,13 @@
       } catch (e) {}
     }
 
-    setInterval(() => { if (currentSession) { syncFirebaseRealtime(); syncTeamCalendar(); } }, 8000);
+    function syncVisibleFirebase() {
+      if (!currentSession || document.hidden) return;
+      syncFirebaseRealtime(false);
+      syncTeamCalendar();
+    }
+    setInterval(syncVisibleFirebase,FIREBASE_SYNC_INTERVAL);
+    document.addEventListener("visibilitychange",syncVisibleFirebase);
 
     function updateHotlineBadge() { const badge = document.getElementById("hotlineBadgeCount"); const pendingCount = (state.hotlineRequests || []).filter(r => r.status === "Pendiente").length; if (pendingCount > 0) { badge.textContent = pendingCount; badge.classList.remove("hidden"); } else badge.classList.add("hidden"); }
     function updateMyTasksBadge() { const badge = document.getElementById("myTasksBadge"); if (!badge || !currentSession) return; const myPending = (state.todos || []).filter(td => !td.completed && isTodoAssignedTo(td, currentSession.id)).length; if (myPending > 0) { badge.textContent = myPending; badge.classList.remove("hidden"); } else badge.classList.add("hidden"); }
@@ -3478,7 +3562,17 @@
       }).join("") : '<p class="text-xs text-slate-400 text-center py-6">No hay tareas pendientes en esta vista.</p>';
     }
 
-    function openHotlineRequestsModal() { syncFirebaseRealtime(); renderHotlineRequestsList(); document.getElementById("hotlineRequestsModal").classList.remove("hidden"); }
+    function openHotlineRequestsModal() {
+      renderHotlineRequestsList();
+      document.getElementById("hotlineRequestsModal").classList.remove("hidden");
+      const session = currentSession;
+      readHotlineSummaries(AbortSignal.timeout(15000),true).then(requests => {
+        if (currentSession !== session) return;
+        state.hotlineRequests = requests;
+        updateHotlineBadge();
+        renderHotlineRequestsList();
+      }).catch(() => showToast("No se pudo actualizar la bandeja de Hotline.","warning"));
+    }
     function renderHotlineRequestsList() {
       const box = document.getElementById("hotlineRequestsList");
       const list = state.hotlineRequests || [];
@@ -3510,15 +3604,36 @@
       })) : [];
     }
 
-    function openHotlineEvidence(index) {
+    async function openHotlineEvidence(index) {
       const request = state.hotlineRequests[index];
       if (!currentSession || !request) return;
-      const files = hotlineEvidenceFiles(request);
+      await showHotlineEvidence(request);
+    }
+
+    async function showHotlineEvidence(request) {
+      const session = currentSession;
+      const gallery = document.getElementById("hotlineEvidenceGallery");
+      const dialog = document.getElementById("hotlineEvidenceModal");
+      const status = document.getElementById("hotlineEvidenceStatus");
+      const requestId = request.id;
+      dialog.dataset.requestId = requestId;
+      let files = hotlineEvidenceFiles(request);
       document.getElementById("hotlineEvidenceTitle").textContent = "Evidencias de " + request.requestCode;
       document.getElementById("hotlineEvidenceStatus").textContent = request.evidenceBackupVersion === 1 ?
         files.some(item => !item.syncedToDrive) ? "Evidencias pendientes de respaldo" : "Evidencias respaldadas en Drive" : "";
-      renderMediaGallery(document.getElementById("hotlineEvidenceGallery"), files);
-      document.getElementById("hotlineEvidenceModal").showModal();
+      renderMediaGallery(gallery,files);
+      if (!dialog.open) dialog.showModal();
+      if (!files.some(item => !item.url && !item.viewUrl && !item.driveFileId)) return;
+      status.textContent = "Cargando evidencias de esta solicitud…";
+      try {
+        const evidence = await readFirebaseSyncNode(`hotlineRequests/${encodeURIComponent(requestId)}/evidence.json`, AbortSignal.timeout(15000));
+        if (currentSession !== session || !dialog.open || dialog.dataset.requestId !== requestId) return;
+        files = hotlineEvidenceFiles({ evidence });
+        renderMediaGallery(gallery,files);
+        status.textContent = files.some(item => !item.syncedToDrive) ? "Algunas evidencias todavía están en Firebase." : "Evidencias respaldadas en Drive.";
+      } catch (error) {
+        if (currentSession === session && dialog.open && dialog.dataset.requestId === requestId) status.textContent = "No se pudieron cargar las evidencias. Vuelve a abrirlas para reintentar.";
+      }
     }
 
     async function retryHotlineBackup(index, button) {
@@ -3532,7 +3647,11 @@
         });
         const result = await response.json();
         if (!response.ok || !["ok", "retry", "error"].includes(result.status)) throw new Error("Sin confirmación");
-        await syncFirebaseRealtime();
+        const updated = await readHotlineSummary(request.id,AbortSignal.timeout(10000)).catch(() => null);
+        if (updated) {
+          state.hotlineRequests = state.hotlineRequests.map(item => item.id === updated.id ? updated : item);
+          renderHotlineRequestsList();
+        }
         showToast(result.status === "ok" ? "Evidencias respaldadas en Drive" :
           result.message || "Algunas evidencias siguen pendientes", result.status === "ok" ? "success" : "warning");
       } catch (error) {
@@ -3643,7 +3762,7 @@
       updatePendingBadge();
       updateMyTasksBadge();
       updateCompletedTabBadge();
-      if (syncImmediately) syncFirebaseRealtime();
+      if (syncImmediately) syncFirebaseRealtime(false);
       renderPlatformsQuickList();
       syncSelectors();
       updateDeviceLayout();
@@ -4397,7 +4516,7 @@
         const cleanMedia = (t.media || []).map(m => {
           if (m.syncedToDrive && m.driveFileId) {
             const driveDirectUrl = `https://drive.google.com/uc?export=view&id=${m.driveFileId}`;
-            return { ...m, url: driveDirectUrl, viewUrl: m.viewUrl || driveDirectUrl };
+            return { ...m, url: driveDirectUrl, viewUrl: m.viewUrl && !/^data:/i.test(m.viewUrl) ? m.viewUrl : driveDirectUrl };
           }
           return m;
         });
@@ -4411,7 +4530,10 @@
       state.tasks = cleanedTasks;
       try { localStorage.setItem("autotech_state_v5", JSON.stringify({ ...state, hotlineRequests: [] })); } catch (e) {}
 
+      const syncRevision = crypto.randomUUID();
       const firebaseBody = JSON.stringify({
+        syncRevision,
+        taskCount: cleanedTasks.length,
         tasks: cleanedTasks,
         todos: state.todos || [],
         trash: state.trash,
@@ -4431,10 +4553,15 @@
         workshops: state.workshops || [],
         clientPortalBaseUrl: state.clientPortalBaseUrl || ""
       });
-      const driveBody = JSON.stringify({ action: "saveState", state });
-      firebaseSave = firebaseSave.then(() => fetch(`${FIREBASE_DB_URL}/appState.json`, {
+      const driveBody = JSON.stringify({ action: "saveState", state: { ...state, hotlineRequests: [] } });
+      firebaseSave = firebaseSave.then(() => fetch(`${FIREBASE_DB_URL}/appState.json?print=silent`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: firebaseBody
-      })).catch(() => {});
+      })).then(response => {
+        if (response.ok !== false) {
+          firebaseRevision = syncRevision;
+          firebaseFullReadAt = Date.now();
+        }
+      }).catch(() => {});
       driveSave = driveSave.then(() => fetch(SCRIPT_URL, { method: "POST", body: driveBody }))
         .then(r => r.json()).then(d => { if (d && d.masterSheetUrl) state.masterSheetUrl = d.masterSheetUrl; }).catch(() => {});
     }
@@ -4465,7 +4592,7 @@
             hotlineMailSettings: mailSettings.hotlineMailSettings || {}, hotlineMailRevision: mailSettings.hotlineMailRevision || 0
           };
           if ((Number(data.state.contactsRevision) || 0) <= localContacts.contactsRevision) Object.assign(state, localContacts);
-          if (fbReq.length > 0) state.hotlineRequests = fbReq;
+          if (firebaseInboxLoaded || fbReq.length > 0) state.hotlineRequests = fbReq;
           if (fbPend.length > 0) state.pendingUsers = fbPend;
           if (fbUsers.length > 0) state.users = fbUsers;
           if (driveRevision < localTrash.trashRevision) Object.assign(state, localTrash);
@@ -6039,7 +6166,16 @@
       const source = task.sourceHotlineId && state.hotlineRequests.find(request => request.id === task.sourceHotlineId);
       const fromHotline = hotlineEvidenceFiles(source).filter(item =>
         !item.driveFileId || !own.some(media => media.driveFileId === item.driveFileId));
-      renderMediaGallery(document.getElementById("dMediaGallery"), [...own, ...fromHotline]);
+      const gallery = document.getElementById("dMediaGallery");
+      renderMediaGallery(gallery, [...own, ...fromHotline.filter(item => item.url || item.viewUrl || item.driveFileId)]);
+      if (fromHotline.some(item => !item.url && !item.viewUrl && !item.driveFileId)) {
+        const button = document.createElement("button");
+        button.className = "rounded-lg border border-slate-300 p-2 text-xs font-bold";
+        button.type = "button";
+        button.textContent = "Cargar evidencias de Hotline";
+        button.onclick = () => showHotlineEvidence(source);
+        gallery.append(button);
+      }
     }
 
     function renderMediaGallery(gallery, files) {

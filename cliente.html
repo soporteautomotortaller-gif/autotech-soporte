@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Seguimiento de Vehículo | Automotor S.A.</title>
+  <link rel="icon" href="logo-am.png" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/@phosphor-icons/web"></script>
   <style>
@@ -230,6 +231,106 @@
 
   <script>
     const FIREBASE_DB_URL = "https://autotech-hotline-default-rtdb.firebaseio.com";
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLRN54nymuTe32fX-RMGRAlqj1QnQulYroAdG8KT-pPNlY6Hi9lPrNVYL1CBblF1ugPA/exec";
+    const trafficPage = "cliente";
+    const trafficQueuePrefix = "autotech_traffic_pending_v1:";
+    const trafficBuffer = { downloaded:0,uploaded:0,requests:0 };
+    const trafficDateFormat = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Asuncion"});
+    let trafficBufferDay = "", trafficBufferStarted = 0;
+
+    function measureTraffic(downloaded,uploaded,requests) {
+      const now = Date.now();
+      const day = trafficDateFormat.format(now);
+      if (trafficBufferDay !== day) {
+        queueTrafficBuffer();
+        trafficBufferDay = day;
+        trafficBufferStarted = now;
+      }
+      trafficBuffer.downloaded += downloaded;
+      trafficBuffer.uploaded += uploaded;
+      trafficBuffer.requests += requests;
+    }
+    const trafficMemoryQueue = new Map();
+    let trafficFlushing = false;
+
+    function addTrafficEvent(kind, fields = {}) {
+      if (typeof crypto === "undefined" || typeof crypto.randomUUID !== "function") return;
+      const event = {id:crypto.randomUUID(), at:Date.now(), page:trafficPage, kind, ...fields};
+      try { localStorage.setItem(trafficQueuePrefix+event.id,JSON.stringify(event)); }
+      catch (error) { trafficMemoryQueue.set(event.id,event); }
+    }
+
+    function queueTrafficBuffer() {
+      if (!trafficBuffer.requests && !trafficBuffer.downloaded && !trafficBuffer.uploaded) return;
+      addTrafficEvent("transfer",{...trafficBuffer,at:trafficBufferStarted});
+      Object.assign(trafficBuffer,{downloaded:0,uploaded:0,requests:0});
+    }
+
+    function pendingTrafficEvents() {
+      const entries = new Map(trafficMemoryQueue);
+      try {
+        for (let i=0;i<localStorage.length;i++) {
+          const key = localStorage.key(i);
+          if (!key?.startsWith(trafficQueuePrefix)) continue;
+          const row = JSON.parse(localStorage.getItem(key));
+          if (row?.id) entries.set(row.id,row);
+        }
+      } catch (error) {}
+      return [...entries.values()].sort((a,b)=>a.at-b.at);
+    }
+
+    async function flushTraffic(keepalive = false) {
+      queueTrafficBuffer();
+      if (trafficFlushing) return;
+      const events = pendingTrafficEvents().slice(0,25);
+      if (!events.length) return;
+      trafficFlushing = true;
+      try {
+        const response = await fetch(SCRIPT_URL,{method:"POST",body:JSON.stringify({action:"trafficRecord",events}),
+          keepalive,signal:keepalive ? undefined : AbortSignal.timeout(12000)});
+        if (!response.ok) return;
+        const result = await response.json();
+        if (result.status !== "ok" || !Array.isArray(result.accepted)) return;
+        // A valid receipt also releases expired or invalid records that the server did not store.
+        events.forEach(event => {
+          try { localStorage.removeItem(trafficQueuePrefix+event.id); } catch (error) {}
+          trafficMemoryQueue.delete(event.id);
+        });
+      } catch (error) {
+        // Leave the batch queued. Its IDs remain the same for the retry.
+      } finally { trafficFlushing = false; }
+    }
+
+    function startTrafficReporting() {
+      const page = trafficPage;
+      if (page !== "tablero") {
+        let firstVisit = true;
+        const visitKey = "autotech_traffic_visit_v1:" + page;
+        try {
+          firstVisit = !sessionStorage.getItem(visitKey);
+          sessionStorage.setItem(visitKey,"1");
+        } catch (error) {}
+        if (firstVisit) addTrafficEvent("visit");
+      }
+      setInterval(() => { if (!document.hidden) void flushTraffic(); },300000);
+      window.addEventListener("pagehide",() => { void flushTraffic(true); });
+      document.addEventListener("visibilitychange",() => { if (document.hidden) void flushTraffic(true); });
+    }
+    async function firebaseFetch(url,options) {
+      measureTraffic(0,typeof options?.body === "string" ? new TextEncoder().encode(options.body).length : 0,1);
+      const response = await fetch(url,options);
+      const readText = response.text.bind(response);
+      response.text = async () => {
+        const data = await readText();
+        measureTraffic(new TextEncoder().encode(data).length,0,0);
+        return data;
+      };
+      response.json = async () => JSON.parse(await response.text());
+      return response;
+    }
+
+    window.addEventListener("DOMContentLoaded",startTrafficReporting);
+
     let activeCaseId = "";
     let activeToken = "";
 
@@ -274,7 +375,7 @@
       err.classList.add("hidden");
 
       try {
-        const res = await fetch(`${FIREBASE_DB_URL}/appState/tasks.json`);
+        const res = await firebaseFetch(`${FIREBASE_DB_URL}/appState/tasks.json`);
         const tasksData = await res.json();
         const tasksList = Array.isArray(tasksData)
           ? tasksData

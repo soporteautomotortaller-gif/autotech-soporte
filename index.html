@@ -3041,6 +3041,7 @@
     }
 
     function compactHotlineRequest(request, id) {
+      if (request.uploadPending === true) return null;
       const { hotlineTeamDelivery, summary: embeddedSummary, ...summary } = request;
       summary.id ||= id;
       summary.evidence = Array.isArray(summary.evidence) ? summary.evidence.filter(Boolean).map(item => {
@@ -3086,6 +3087,54 @@
       return firebaseSyncInFlight;
     }
 
+    let firebaseBoardSnapshot = null;
+
+    async function firebaseContentTag(value) {
+      const hash = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(value)));
+      return Array.from(new Uint8Array(hash),byte => byte.toString(16).padStart(2,"0")).join("").slice(0,24);
+    }
+
+    async function buildFirebaseSyncIndex(board) {
+      if (!crypto.subtle || !Array.isArray(board.tasks) || board.tasks.some(task => !task?.id) ||
+          new Set(board.tasks.map(task => task.id)).size !== board.tasks.length) return null;
+      const fields = Object.entries(board).filter(([key]) => !["tasks","syncRevision","taskCount"].includes(key));
+      const [tasks, sections] = await Promise.all([
+        Promise.all(board.tasks.map(async task => [task.id,await firebaseContentTag(task)])),
+        Promise.all(fields.map(async ([key,value]) => [key,await firebaseContentTag(value)]))
+      ]);
+      return { revision:board.syncRevision, tasks, sections:Object.fromEntries(sections) };
+    }
+
+    async function readFirebaseBoardChanges(revision,signal) {
+      const previous = firebaseBoardSnapshot;
+      const oldIndex = previous?.syncIndex;
+      if (!revision || !oldIndex?.sections || oldIndex.revision !== previous.syncRevision) return null;
+      const index = await readFirebaseSyncNode("appState/syncIndex.json",signal);
+      if (!index?.sections || index.revision !== revision) return null;
+      const tasks = index.tasks || [];
+      const oldTasks = new Map((oldIndex.tasks || []).map(([id,tag],position) => [id,{tag,task:previous.tasks?.[position]}]));
+      if (!Array.isArray(tasks) || new Set(tasks.map(([id]) => id)).size !== tasks.length ||
+          Object.keys(index.sections).some(key => !/^[A-Za-z][A-Za-z0-9]*$/.test(key) || !Object.hasOwn(oldIndex.sections,key))) return null;
+      const board = { syncIndex:index,syncRevision:revision,taskCount:tasks.length,tasks:[] };
+      // Limit fan-out. Bulk updates and incompatible versions use the established full read.
+      const changedSections = Object.keys(index.sections).filter(key => index.sections[key] !== oldIndex.sections[key]);
+      const changedTasks = tasks.filter(([id,tag]) => oldTasks.get(id)?.tag !== tag || !oldTasks.get(id)?.task);
+      if (changedSections.length + changedTasks.length > 12) return null;
+      await Promise.all([
+        ...Object.keys(index.sections).map(async key => {
+          board[key] = changedSections.includes(key) ? await readFirebaseSyncNode(`appState/${key}.json`,signal) : previous[key];
+        }),
+        ...tasks.map(async ([id,tag],position) => {
+          const old = oldTasks.get(id);
+          const task = old?.tag === tag && old.task ? old.task : await readFirebaseSyncNode(`appState/tasks/${position}.json`,signal);
+          if (task?.id !== id) throw new Error("El tablero cambió durante la lectura.");
+          board.tasks[position] = task;
+        })
+      ]);
+      if (await readFirebaseSyncNode("appState/syncRevision.json",signal) !== revision) return null;
+      return board;
+    }
+
     async function performFirebaseSync(force) {
       const generation = saveGeneration;
       try {
@@ -3093,9 +3142,15 @@
         const signal = AbortSignal.timeout(10000);
         const now = Date.now();
         const readBoard = async () => {
-          if (!force && now-firebaseFullReadAt < FIREBASE_LEGACY_REFRESH) {
+          if (!force && firebaseFullReadAt) {
             const remoteRevision = await readFirebaseSyncNode("appState/syncRevision.json",signal);
-            if (remoteRevision === firebaseRevision || remoteRevision === null && firebaseRevision === undefined) return undefined;
+            const recent = now-firebaseFullReadAt < FIREBASE_LEGACY_REFRESH;
+            if ((remoteRevision === firebaseRevision || remoteRevision === null && firebaseRevision === undefined) &&
+                (recent || firebaseBoardSnapshot?.syncIndex?.revision === remoteRevision && Boolean(remoteRevision))) return undefined;
+            if (remoteRevision !== firebaseRevision) {
+              const changes = await readFirebaseBoardChanges(remoteRevision,signal).catch(() => null);
+              if (changes) return changes;
+            }
           }
           return readFirebaseSyncNode("appState.json",signal);
         };
@@ -3105,7 +3160,7 @@
           readBoard(), readHotlineSummaries(signal,force), readDirectory("pendingUsers"),
           readDirectory("approvedUsers"), readDirectory("adminConfig")
         ]);
-        const objApp = board.value;
+        const objApp = board.value ? JSON.parse(JSON.stringify(board.value)) : board.value;
         const objPend = pending.value, objUsers = users.value, objAdmin = admin.value;
         if (generation !== saveGeneration) return;
         if (Array.isArray(inbox.value)) { state.hotlineRequests = inbox.value; firebaseInboxLoaded = true; }
@@ -3116,6 +3171,7 @@
           firebaseFullReadAt = now;
           boardChanged = Boolean(objApp?.syncRevision && objApp.syncRevision !== firebaseRevision);
           firebaseRevision = objApp?.syncRevision;
+          firebaseBoardSnapshot = board.value;
         }
         if (objUsers && typeof objUsers === "object") state.users = Object.values(objUsers);
         if (objAdmin && typeof objAdmin === "object" && objAdmin.id) state.adminConfig = { ...state.adminConfig, ...objAdmin };
@@ -4554,11 +4610,16 @@
         clientPortalBaseUrl: state.clientPortalBaseUrl || ""
       });
       const driveBody = JSON.stringify({ action: "saveState", state: { ...state, hotlineRequests: [] } });
-      firebaseSave = firebaseSave.then(() => fetch(`${FIREBASE_DB_URL}/appState.json?print=silent`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: firebaseBody
-      })).then(response => {
+      firebaseSave = firebaseSave.then(async () => {
+        const board = JSON.parse(firebaseBody);
+        const index = await buildFirebaseSyncIndex(board).catch(() => null);
+        if (index) board.syncIndex = index;
+        const response = await fetch(`${FIREBASE_DB_URL}/appState.json?print=silent`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(board)
+        });
         if (response.ok !== false) {
           firebaseRevision = syncRevision;
+          firebaseBoardSnapshot = board;
           firebaseFullReadAt = Date.now();
         }
       }).catch(() => {});

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Soporte Técnico Automotor | Automotor S.A.</title>
+  <link rel="icon" href="logo-am.png" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/@phosphor-icons/web"></script>
   <style>
@@ -168,6 +169,20 @@
   .glass-menu-nav, .glass-system { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
   .glass-system { margin-left: auto; gap: 12px; }
   .glass-system time { font-variant-numeric: tabular-nums; min-width: 40px; }
+  .firebase-traffic-meter summary {
+    list-style: none; cursor: pointer; display: flex; align-items: center; gap: 5px;
+    padding: 3px 7px; border-radius: 9999px; border: 1px solid var(--glass-edge);
+    font-size: 11px; font-variant-numeric: tabular-nums; min-width: 55px; justify-content: center;
+  }
+  .firebase-traffic-meter summary::-webkit-details-marker { display: none; }
+  .firebase-traffic-meter summary:focus-visible { outline: 2px solid #2d70d5; }
+  .firebase-traffic-dot { width: 7px; height: 7px; border-radius: 50%; background: #77859b; }
+  .firebase-traffic-meter.is-transferring .firebase-traffic-dot { background: #12a674; box-shadow: 0 0 0 3px rgba(18,166,116,.2); }
+  .glass-control.firebase-traffic-panel { width: min(315px,calc(100vw - 28px)); white-space: normal; font-size: 12px; }
+  .firebase-traffic-panel a { text-decoration: underline; }
+  @media (max-width: 400px) {
+    .glass-system { gap: 7px; }
+  }
   .glass-system i { font-size: 16px; }
   .glass-menu button { border-radius: 9999px; padding: 4px 8px; }
   .glass-menu button:hover, .glass-menu button[aria-current="page"] { background: rgba(83,111,183,.14); }
@@ -486,6 +501,17 @@
         <button type="button" data-glass-view="calendar">Calendario</button>
       </nav>
       <div class="glass-system">
+        <details id="firebaseTrafficMeter" class="firebase-traffic-meter">
+          <summary aria-label="Uso de datos de Firebase"><span class="firebase-traffic-dot" aria-hidden="true"></span><span id="firebaseTrafficMini">0 B</span></summary>
+          <div class="glass-control firebase-traffic-panel">
+            <strong>Firebase · Esta pestaña</strong>
+            <p id="firebaseTrafficStatus" role="status">Sin transferencia activa</p>
+            <p id="firebaseTrafficTotals"></p>
+            <button type="button" id="trafficAdminOpen" hidden onclick="openTrafficAdmin()">Ver consumo y actividad del equipo</button>
+            <p>Estimación del contenido transferido por esta pestaña. El consumo mensual del proyecto se consulta en Firebase.</p>
+            <a href="https://console.firebase.google.com/project/autotech-hotline/database/autotech-hotline-default-rtdb/usage" target="_blank" rel="noopener noreferrer">Ver uso mensual en Firebase ↗</a>
+          </div>
+        </details>
         <i id="glassNetwork" class="ph-bold ph-wifi-high" aria-label="Conexión de red" role="img"></i>
         <button type="button" id="glassControlToggle" aria-expanded="false" aria-controls="glassControl" aria-label="Centro de control"><i class="ph-bold ph-sliders-horizontal" aria-hidden="true"></i></button>
         <time id="glassClock" aria-label="Hora de Paraguay"></time>
@@ -2157,6 +2183,23 @@
     </div>
   </div>
 
+  <dialog id="trafficAdminDialog" aria-labelledby="trafficAdminTitle" class="m-auto w-[calc(100%-1.5rem)] max-w-4xl max-h-[90dvh] overflow-y-auto rounded-2xl p-5 text-slate-900">
+    <div class="flex justify-between gap-3 items-start mb-3">
+      <h2 id="trafficAdminTitle" class="text-lg font-extrabold">Consumo y actividad del equipo</h2>
+      <form method="dialog"><button class="rounded-xl border px-3 py-2 text-sm">Cerrar</button></form>
+    </div>
+    <p id="trafficAdminStatus" role="status" class="text-sm"></p>
+    <div id="trafficAdminGoogle"></div>
+    <div id="trafficAdminContent" hidden class="space-y-3">
+      <p class="text-sm">Consumo estimado informado por los navegadores de AutoTech. La actividad toma el nombre de la sesión de la web y las visitas públicas se registran como anónimas.</p>
+      <div class="flex flex-wrap items-end gap-2">
+        <label class="text-sm">Mes <input type="month" id="trafficAdminMonth" class="block rounded-lg border p-2"></label>
+        <button type="button" id="trafficAdminRefresh" class="rounded-xl border px-3 py-2 text-sm font-bold" onclick="loadTrafficAdmin()">Actualizar</button>
+      </div>
+      <div id="trafficAdminResults" class="space-y-3"></div>
+    </div>
+  </dialog>
+
   <dialog id="teamChatDialog" aria-labelledby="teamChatTitle" class="m-auto w-[calc(100%-1.5rem)] max-w-5xl max-h-[90dvh] overflow-y-auto rounded-2xl p-5 text-slate-900">
     <div class="flex items-center justify-between gap-2 mb-3">
       <h2 id="teamChatTitle" class="text-xl font-extrabold">Chat</h2>
@@ -2501,6 +2544,247 @@
   <script>
     const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyLRN54nymuTe32fX-RMGRAlqj1QnQulYroAdG8KT-pPNlY6Hi9lPrNVYL1CBblF1ugPA/exec";
     const FIREBASE_DB_URL = "https://autotech-hotline-default-rtdb.firebaseio.com";
+    const trafficPage = typeof location !== "undefined" && new URLSearchParams(location.search).has("asistencia") ? "asistencia" : "tablero";
+    const trafficQueuePrefix = "autotech_traffic_pending_v1:";
+    const trafficBuffer = { downloaded:0,uploaded:0,requests:0 };
+    const trafficDateFormat = new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Asuncion"});
+    let trafficBufferDay = "", trafficBufferStarted = 0;
+
+    function measureTraffic(downloaded,uploaded,requests) {
+      const now = Date.now();
+      const day = trafficDateFormat.format(now);
+      if (trafficBufferDay !== day) {
+        queueTrafficBuffer();
+        trafficBufferDay = day;
+        trafficBufferStarted = now;
+      }
+      trafficBuffer.downloaded += downloaded;
+      trafficBuffer.uploaded += uploaded;
+      trafficBuffer.requests += requests;
+    }
+    const trafficMemoryQueue = new Map();
+    let trafficFlushing = false;
+
+    function addTrafficEvent(kind, fields = {}) {
+      if (typeof crypto === "undefined" || typeof crypto.randomUUID !== "function") return;
+      const event = {id:crypto.randomUUID(), at:Date.now(), page:trafficPage, kind, ...fields};
+      try { localStorage.setItem(trafficQueuePrefix+event.id,JSON.stringify(event)); }
+      catch (error) { trafficMemoryQueue.set(event.id,event); }
+    }
+
+    function queueTrafficBuffer() {
+      if (!trafficBuffer.requests && !trafficBuffer.downloaded && !trafficBuffer.uploaded) return;
+      addTrafficEvent("transfer",{...trafficBuffer,at:trafficBufferStarted});
+      Object.assign(trafficBuffer,{downloaded:0,uploaded:0,requests:0});
+    }
+
+    function pendingTrafficEvents() {
+      const entries = new Map(trafficMemoryQueue);
+      try {
+        for (let i=0;i<localStorage.length;i++) {
+          const key = localStorage.key(i);
+          if (!key?.startsWith(trafficQueuePrefix)) continue;
+          const row = JSON.parse(localStorage.getItem(key));
+          if (row?.id) entries.set(row.id,row);
+        }
+      } catch (error) {}
+      return [...entries.values()].sort((a,b)=>a.at-b.at);
+    }
+
+    async function flushTraffic(keepalive = false) {
+      queueTrafficBuffer();
+      if (trafficFlushing) return;
+      const events = pendingTrafficEvents().slice(0,25);
+      if (!events.length) return;
+      trafficFlushing = true;
+      try {
+        const response = await fetch(SCRIPT_URL,{method:"POST",body:JSON.stringify({action:"trafficRecord",events}),
+          keepalive,signal:keepalive ? undefined : AbortSignal.timeout(12000)});
+        if (!response.ok) return;
+        const result = await response.json();
+        if (result.status !== "ok" || !Array.isArray(result.accepted)) return;
+        // A valid receipt also releases expired or invalid records that the server did not store.
+        events.forEach(event => {
+          try { localStorage.removeItem(trafficQueuePrefix+event.id); } catch (error) {}
+          trafficMemoryQueue.delete(event.id);
+        });
+      } catch (error) {
+        // Leave the batch queued. Its IDs remain the same for the retry.
+      } finally { trafficFlushing = false; }
+    }
+
+    function startTrafficReporting() {
+      const page = trafficPage;
+      if (page !== "tablero") {
+        let firstVisit = true;
+        const visitKey = "autotech_traffic_visit_v1:" + page;
+        try {
+          firstVisit = !sessionStorage.getItem(visitKey);
+          sessionStorage.setItem(visitKey,"1");
+        } catch (error) {}
+        if (firstVisit) addTrafficEvent("visit");
+      }
+      setInterval(() => { if (!document.hidden) void flushTraffic(); },300000);
+      window.addEventListener("pagehide",() => { void flushTraffic(true); });
+      document.addEventListener("visibilitychange",() => { if (document.hidden) void flushTraffic(true); });
+    }
+    let trafficAdminToken = "";
+
+    async function trafficAdminRequest(action,fields = {}) {
+      const response = await fetch(SCRIPT_URL,{method:"POST",body:JSON.stringify({action,...fields}),signal:AbortSignal.timeout(15000)});
+      if (!response.ok) throw new Error("No se pudo conectar con el registro de Drive.");
+      return response.json();
+    }
+
+    async function openTrafficAdmin() {
+      if (!isCurrentAdmin()) return;
+      const dialog = document.getElementById("trafficAdminDialog");
+      if (!dialog.open) dialog.showModal();
+      if (trafficAdminToken) { await loadTrafficAdmin(); return; }
+      const status = document.getElementById("trafficAdminStatus");
+      const slot = document.getElementById("trafficAdminGoogle");
+      status.textContent = "Cargando verificación de Google…";
+      try {
+        const config = await trafficAdminRequest("trafficConfig");
+        if (config.status !== "ok") throw new Error(config.message || "Publica la versión nueva de Apps Script.");
+        await loadVisionGoogleLibrary();
+        if (!dialog.open || !isCurrentAdmin()) return;
+        status.textContent = "Elige la cuenta de Google autorizada del administrador.";
+        slot.replaceChildren();
+        google.accounts.id.initialize({client_id:config.clientId,callback:result => {
+          if (!dialog.open || !isCurrentAdmin()) return;
+          trafficAdminToken = result.credential;
+          void loadTrafficAdmin();
+        }});
+        google.accounts.id.renderButton(slot,{theme:"outline",text:"signin_with",locale:"es"});
+      } catch (error) { status.textContent = error.message; }
+    }
+
+    async function loadTrafficAdmin() {
+      if (!isCurrentAdmin() || !trafficAdminToken) return;
+      const dialog = document.getElementById("trafficAdminDialog");
+      const status = document.getElementById("trafficAdminStatus");
+      const selection = document.getElementById("trafficAdminMonth");
+      const content = document.getElementById("trafficAdminContent");
+      const button = document.getElementById("trafficAdminRefresh");
+      if (button.disabled) return;
+      button.disabled = true;
+      status.textContent = "Consultando el registro de Drive…";
+      const token = trafficAdminToken;
+      try {
+        await flushTraffic();
+        const result = await trafficAdminRequest("trafficAdmin",{token,month:selection.value});
+        if (!dialog.open || !isCurrentAdmin() || trafficAdminToken !== token) return;
+        if (result.status === "denied") {
+          trafficAdminToken = "";
+          content.hidden = true;
+          document.getElementById("trafficAdminResults").replaceChildren();
+          await openTrafficAdmin();
+          status.textContent = result.message;
+          return;
+        }
+        if (result.status !== "ok") throw new Error(result.message || "No se pudo cargar el registro.");
+        content.hidden = false;
+        document.getElementById("trafficAdminGoogle").replaceChildren();
+        selection.value = result.month;
+        status.textContent = "";
+        renderTrafficAdmin(result);
+      } catch (error) { status.textContent = error.message; }
+      finally { button.disabled = false; }
+    }
+
+    function renderTrafficAdmin(result) {
+      const box = document.getElementById("trafficAdminResults");
+      const totals = result.totals;
+      const time = value => new Date(value).toLocaleString("es-PY",{timeZone:"America/Asuncion",dateStyle:"short",timeStyle:"short"});
+      const ratio = (totals.downloaded / 100000000).toLocaleString("es-PY",{maximumFractionDigits:2});
+      const safe = value => escapeHtml(String(value));
+      const table = (headers, rows, empty) => rows.length ? `<div class="overflow-auto max-h-64"><table class="w-full text-sm">
+        <thead><tr>${headers.map(h=>`<th scope="col" class="text-left border-b p-2">${h}</th>`).join("")}</tr></thead>
+        <tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td class="border-b p-2">${safe(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+        : `<p class="text-sm">${empty}</p>`;
+      box.innerHTML = `<div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        ${[["Descargado",formatFirebaseTraffic(totals.downloaded)],["Enviado",formatFirebaseTraffic(totals.uploaded)],
+          ["Ingresos",totals.logins],["Visitas anónimas",totals.anonymous]].map(([label,value])=>
+        `<div class="rounded-xl border p-3"><div class="text-xs">${label}</div><strong>${safe(value)}</strong></div>`).join("")}</div>
+        <p class="text-sm">${ratio}% de 10 GB · ${totals.requests} solicitudes medidas.</p>
+        <h3 class="font-bold">Ingresos por persona</h3>${table(["Usuario","Ingresos","Último acceso"],result.people.map(row=>[row.name,row.count,time(row.last)]),"Sin ingresos registrados.")}
+        <h3 class="font-bold">Actividad y consumo diario</h3>${table(["Día","Descargado","Enviado","Ingresos","Anónimas"],result.days.map(row=>[row.date,formatFirebaseTraffic(row.downloaded),formatFirebaseTraffic(row.uploaded),row.logins,row.anonymous]),"Sin actividad registrada.")}
+        <details><summary class="cursor-pointer font-bold">Últimos 100 ingresos del mes</summary>
+        ${table(["Usuario","Fecha y hora de Paraguay"],result.history.map(row=>[row.name,time(row.at)]),"Sin ingresos registrados.")}</details>`;
+    }
+
+    const firebaseTrafficKey = "autotech_firebase_traffic_v1";
+    let firebaseTraffic = { downloaded:0, uploaded:0, requests:0 };
+    let firebaseTrafficActive = 0;
+    try {
+      const savedTraffic = JSON.parse(sessionStorage.getItem(firebaseTrafficKey));
+      if (savedTraffic && ["downloaded","uploaded","requests"].every(key => Number.isFinite(savedTraffic[key]) && savedTraffic[key] >= 0)) {
+        firebaseTraffic = savedTraffic;
+      }
+    } catch (error) {}
+
+    function firebaseByteLength(text) {
+      return typeof TextEncoder === "undefined" ? text.length : new TextEncoder().encode(text).length;
+    }
+
+    function formatFirebaseTraffic(bytes) {
+      if (bytes < 1000) return bytes + " B";
+      const units = bytes >= 1000000000 ? ["GB",1000000000] : bytes >= 1000000 ? ["MB",1000000] : ["KB",1000];
+      return (bytes/units[1]).toLocaleString("es-PY",{maximumFractionDigits:1}) + " " + units[0];
+    }
+
+    function updateFirebaseTraffic() {
+      const meter = document.getElementById("firebaseTrafficMeter");
+      if (!meter?.classList?.toggle) return;
+      meter.classList.toggle("is-transferring",firebaseTrafficActive > 0);
+      document.getElementById("firebaseTrafficMini").textContent = formatFirebaseTraffic(firebaseTraffic.downloaded);
+      document.getElementById("firebaseTrafficStatus").textContent = firebaseTrafficActive > 0 ? "Transferencia en curso" : "Sin transferencia activa";
+      document.getElementById("firebaseTrafficTotals").textContent =
+        `Descargado: ${formatFirebaseTraffic(firebaseTraffic.downloaded)} · Enviado: ${formatFirebaseTraffic(firebaseTraffic.uploaded)} · ${firebaseTraffic.requests} solicitudes`;
+    }
+
+    function recordFirebaseTraffic() {
+      try { sessionStorage.setItem(firebaseTrafficKey,JSON.stringify(firebaseTraffic)); } catch (error) {}
+      updateFirebaseTraffic();
+    }
+
+    async function firebaseFetch(url,options) {
+      firebaseTraffic.requests++;
+      const uploaded = typeof options?.body === "string" ? firebaseByteLength(options.body) : 0;
+      firebaseTraffic.uploaded += uploaded;
+      measureTraffic(0,uploaded,1);
+      firebaseTrafficActive++;
+      recordFirebaseTraffic();
+      try {
+        const response = await fetch(url,options);
+        const readText = typeof response.text === "function" ? response.text.bind(response) : null;
+        if (readText) {
+          response.text = async () => {
+            firebaseTrafficActive++;
+            updateFirebaseTraffic();
+            try {
+              const text = await readText();
+              const bytes = firebaseByteLength(text);
+              firebaseTraffic.downloaded += bytes;
+              measureTraffic(bytes,0,0);
+              recordFirebaseTraffic();
+              return text;
+            } finally {
+              firebaseTrafficActive--;
+              updateFirebaseTraffic();
+            }
+          };
+          if (typeof response.json === "function") response.json = async () => JSON.parse(await response.text());
+        }
+        return response;
+      } finally {
+        firebaseTrafficActive--;
+        updateFirebaseTraffic();
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded",() => { updateFirebaseTraffic(); startTrafficReporting(); });
     const HOTLINE_REQUEST_PAGE_URL = "https://soporteautomotortaller-gif.github.io/autotech-soporte/hotline.html";
 
     const DEFAULT_PLATFORMS = [
@@ -3035,7 +3319,7 @@
     let firebaseInboxLoaded = false;
 
     async function readFirebaseSyncNode(path, signal) {
-      const response = await fetch(`${FIREBASE_DB_URL}/${path}`, { signal, cache: "no-store" });
+      const response = await firebaseFetch(`${FIREBASE_DB_URL}/${path}`, { signal, cache: "no-store" });
       if (response.ok === false) throw new Error("Firebase no disponible");
       return response.json();
     }
@@ -3731,7 +4015,7 @@
 
     function switchAuthTab(tab) { document.getElementById("formLoginUser").classList.toggle("hidden", tab !== "user"); document.getElementById("formLoginAdmin").classList.toggle("hidden", tab !== "admin"); document.getElementById("formRegisterBox").classList.toggle("hidden", tab !== "register"); const tabs = { user: "authTabUser", admin: "authTabAdmin", register: "authTabRegister" }; Object.entries(tabs).forEach(([k, btnId]) => { document.getElementById(btnId).className = k === tab ? "py-2 rounded-lg bg-white text-[#004B93] shadow-sm transition" : "py-2 rounded-lg text-slate-600 transition"; }); }
     async function readLoginNode(node, signal) {
-      const response = await fetch(`${FIREBASE_DB_URL}/${node}.json`, { signal, cache: "no-store" });
+      const response = await firebaseFetch(`${FIREBASE_DB_URL}/${node}.json`, { signal, cache: "no-store" });
       if (!response.ok) throw new Error("No se pudo verificar la cuenta");
       return response.json();
     }
@@ -3758,6 +4042,7 @@
         if (result.admin) state.adminConfig = result.admin;
         if (result.users) state.users = result.users;
         startAuthenticatedSession(result.session);
+        addTrafficEvent("login",{userId:result.session.id,name:result.session.name});
         status.textContent = "";
       } catch (error) {
         status.textContent = "No se pudo completar el ingreso. Revisa la conexión e inténtalo nuevamente.";
@@ -3798,7 +4083,7 @@
     }
     async function sendRegistrationCode(e) { e.preventDefault(); const name = document.getElementById("regName").value.trim(); const email = document.getElementById("regEmail").value.trim().toLowerCase(); const pass = document.getElementById("regPass").value; const pinCode = String(Math.floor(100000 + Math.random() * 900000)); pendingRegTemp = { name, email, pass, pinCode }; try { await fetch(SCRIPT_URL, { method: "POST", body: JSON.stringify({ action: "sendEmail", to: email, subject: `[Soporte Técnico Automotor] Código PIN: ${pinCode}`, body: `Tu código de verificación es: ${pinCode}` }) }); document.getElementById("regConfirmEmailLabel").textContent = email; document.getElementById("regStep1Form").classList.add("hidden"); document.getElementById("regStep2Form").classList.remove("hidden"); } catch (err) { showToast("Error al enviar PIN", "warning"); } }
     function resetRegSteps() { pendingRegTemp = null; document.getElementById("regStep2Form").classList.add("hidden"); document.getElementById("regStep1Form").classList.remove("hidden"); }
-    async function completeRegistration(e) { e.preventDefault(); if (!pendingRegTemp || document.getElementById("regPinInput").value.trim() !== pendingRegTemp.pinCode) { showToast("PIN incorrecto", "warning"); return; } const newUserReq = { id: "u_" + Date.now(), name: pendingRegTemp.name, email: pendingRegTemp.email, password: pendingRegTemp.pass, role: "Encargado", requestedAt: new Date().toLocaleString() }; state.pendingUsers.push(newUserReq); await fetch(`${FIREBASE_DB_URL}/pendingUsers/${newUserReq.id}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newUserReq) }).catch(() => {}); resetRegSteps(); switchAuthTab("user"); showToast("Solicitud enviada al Administrador", "success"); }
+    async function completeRegistration(e) { e.preventDefault(); if (!pendingRegTemp || document.getElementById("regPinInput").value.trim() !== pendingRegTemp.pinCode) { showToast("PIN incorrecto", "warning"); return; } const newUserReq = { id: "u_" + Date.now(), name: pendingRegTemp.name, email: pendingRegTemp.email, password: pendingRegTemp.pass, role: "Encargado", requestedAt: new Date().toLocaleString() }; state.pendingUsers.push(newUserReq); await firebaseFetch(`${FIREBASE_DB_URL}/pendingUsers/${newUserReq.id}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newUserReq) }).catch(() => {}); resetRegSteps(); switchAuthTab("user"); showToast("Solicitud enviada al Administrador", "success"); }
 
     function startAuthenticatedSession(sessionObj, syncImmediately = true) {
       currentSession = sessionObj; syncTeamCalendar();
@@ -3806,6 +4091,7 @@
       document.getElementById("authScreen").classList.add("hidden");
       document.getElementById("mainAppContainer").classList.remove("hidden");
       const isAdmin = sessionObj.role === "Administrador";
+      document.getElementById("trafficAdminOpen").hidden = !isAdmin;
       const developmentButton = document.getElementById("pdMenu");
       developmentButton.textContent = isAdmin ? "Desarrollo Profesional del Equipo" : "Mi Desarrollo Profesional";
       developmentButton.classList.toggle("hidden", !(isAdmin || sessionObj.role === "Encargado"));
@@ -3826,7 +4112,7 @@
       refreshNotificationsUI();
     }
 
-    function logoutSession() { teamChatToken = ""; teamChatEl("teamChatDialog").close(); clearTeamChatView(); document.getElementById("caseQuickDialog").close(); caseQuickId = ""; pdReset(); attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
+    function logoutSession() { trafficAdminToken = ""; document.getElementById("trafficAdminDialog").close(); document.getElementById("trafficAdminResults").replaceChildren(); document.getElementById("trafficAdminContent").hidden = true; teamChatToken = ""; teamChatEl("teamChatDialog").close(); clearTeamChatView(); document.getElementById("caseQuickDialog").close(); caseQuickId = ""; pdReset(); attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
     function isCurrentAdmin() { return currentSession && currentSession.role === "Administrador"; }
     function isCoordinatorOrAdmin() { return currentSession && (currentSession.role === "Administrador" || currentSession.role === "Coordinador"); }
     function updatePendingBadge() { const badge = document.getElementById("pendingUsersBadge"); const count = (state.pendingUsers || []).length; if (count > 0 && isCurrentAdmin()) { badge.textContent = count; badge.classList.remove("hidden"); } else badge.classList.add("hidden"); }
@@ -4614,7 +4900,7 @@
         const board = JSON.parse(firebaseBody);
         const index = await buildFirebaseSyncIndex(board).catch(() => null);
         if (index) board.syncIndex = index;
-        const response = await fetch(`${FIREBASE_DB_URL}/appState.json?print=silent`, {
+        const response = await firebaseFetch(`${FIREBASE_DB_URL}/appState.json?print=silent`, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(board)
         });
         if (response.ok !== false) {
@@ -5055,7 +5341,7 @@
       if (!currentSession) return;
       const readNumber = ++calendarReadNumber;
       try {
-        const response = await fetch(`${FIREBASE_DB_URL}/teamCalendar.json`, { cache: "no-store", signal: AbortSignal.timeout(10000) });
+        const response = await firebaseFetch(`${FIREBASE_DB_URL}/teamCalendar.json`, { cache: "no-store", signal: AbortSignal.timeout(10000) });
         if (!response.ok) throw new Error("Error al cargar avisos");
         const data = await response.json();
         if (readNumber !== calendarReadNumber || !currentSession) return;
@@ -5158,7 +5444,7 @@
       button.disabled = true;
       status.textContent = "Guardando aviso…";
       try {
-        const response = await fetch(`${FIREBASE_DB_URL}/teamCalendar/${id}.json`, {
+        const response = await firebaseFetch(`${FIREBASE_DB_URL}/teamCalendar/${id}.json`, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(record),
           signal: AbortSignal.timeout(10000)
         });
@@ -7141,10 +7427,10 @@
 
     function openUsersModal() { renderUsersModalLists(); document.getElementById("usersModal").classList.remove("hidden"); }
     function renderUsersModalLists() { document.getElementById("pendingUsersList").innerHTML = (state.pendingUsers || []).map(u => `<div class="p-2 bg-amber-50 rounded flex justify-between text-xs"><span>${escapeHtml(u.name)}</span><button onclick="approvePendingUser('${u.id}', 'Encargado')" class="px-2 py-1 bg-emerald-600 text-white rounded font-bold">Aceptar</button></div>`).join("") || `<p class="text-xs text-slate-400">Sin solicitudes.</p>`; document.getElementById("usersList").innerHTML = (state.users || []).map(u => `<div class="p-2 bg-slate-50 rounded flex justify-between text-xs"><span>${escapeHtml(u.name)} (${escapeHtml(u.role)})</span><button onclick="removeUser('${u.id}')" class="text-red-600 font-bold">Eliminar</button></div>`).join(""); }
-    async function approvePendingUser(id, role) { const idx = state.pendingUsers.findIndex(u => u.id === id); if (idx === -1) return; const u = state.pendingUsers.splice(idx, 1)[0]; u.role = role; state.users.push(u); await fetch(`${FIREBASE_DB_URL}/pendingUsers/${id}.json`, { method: "DELETE" }); await fetch(`${FIREBASE_DB_URL}/approvedUsers/${u.id}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(u) }); saveLocalAndCloud(); syncSelectors(); renderUsersModalLists(); }
-    async function adminAddUserDirect(e) { e.preventDefault(); const u = { id: "u_" + Date.now(), name: document.getElementById("uName").value.trim(), email: document.getElementById("uEmail").value.trim().toLowerCase(), password: document.getElementById("uPass").value.trim(), role: document.getElementById("uRole").value }; state.users.push(u); await fetch(`${FIREBASE_DB_URL}/approvedUsers/${u.id}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(u) }); saveLocalAndCloud(); syncSelectors(); renderUsersModalLists(); }
-    async function removeUser(id) { state.users = state.users.filter(u => u.id !== id); await fetch(`${FIREBASE_DB_URL}/approvedUsers/${id}.json`, { method: "DELETE" }); saveLocalAndCloud(); syncSelectors(); renderUsersModalLists(); }
-    async function saveNewAdminPassword() { const p = document.getElementById("newAdminPassInput").value.trim(); if (p.length >= 4) { state.adminConfig.pass = p; await fetch(`${FIREBASE_DB_URL}/adminConfig.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.adminConfig) }); showToast("Clave actualizada", "success"); } }
+    async function approvePendingUser(id, role) { const idx = state.pendingUsers.findIndex(u => u.id === id); if (idx === -1) return; const u = state.pendingUsers.splice(idx, 1)[0]; u.role = role; state.users.push(u); await firebaseFetch(`${FIREBASE_DB_URL}/pendingUsers/${id}.json`, { method: "DELETE" }); await firebaseFetch(`${FIREBASE_DB_URL}/approvedUsers/${u.id}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(u) }); saveLocalAndCloud(); syncSelectors(); renderUsersModalLists(); }
+    async function adminAddUserDirect(e) { e.preventDefault(); const u = { id: "u_" + Date.now(), name: document.getElementById("uName").value.trim(), email: document.getElementById("uEmail").value.trim().toLowerCase(), password: document.getElementById("uPass").value.trim(), role: document.getElementById("uRole").value }; state.users.push(u); await firebaseFetch(`${FIREBASE_DB_URL}/approvedUsers/${u.id}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(u) }); saveLocalAndCloud(); syncSelectors(); renderUsersModalLists(); }
+    async function removeUser(id) { state.users = state.users.filter(u => u.id !== id); await firebaseFetch(`${FIREBASE_DB_URL}/approvedUsers/${id}.json`, { method: "DELETE" }); saveLocalAndCloud(); syncSelectors(); renderUsersModalLists(); }
+    async function saveNewAdminPassword() { const p = document.getElementById("newAdminPassInput").value.trim(); if (p.length >= 4) { state.adminConfig.pass = p; await firebaseFetch(`${FIREBASE_DB_URL}/adminConfig.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.adminConfig) }); showToast("Clave actualizada", "success"); } }
     function openWorkshopsModal() { document.getElementById("workshopsList").innerHTML = state.workshops.map(w => `<div class="p-2 bg-slate-50 rounded text-xs font-bold">${escapeHtml(w.name)} (${escapeHtml(w.city)})</div>`).join(""); document.getElementById("workshopsModal").classList.remove("hidden"); }
     function addWorkshop(e) { e.preventDefault(); state.workshops.push({ id: "w_" + Date.now(), name: document.getElementById("wName").value.trim(), city: document.getElementById("wCity").value.trim(), type: document.getElementById("wType").value }); saveLocalAndCloud(); syncSelectors(); openWorkshopsModal(); }
     function openPortalConfigModal() { document.getElementById("clientPortalBaseUrlInput").value = state.clientPortalBaseUrl || ""; document.getElementById("portalConfigModal").classList.remove("hidden"); }

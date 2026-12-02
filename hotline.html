@@ -346,6 +346,8 @@
       if (hotlineReceiptRequest) void backupHotlineEvidence(hotlineReceiptRequest);
     }
 
+    let hotlineUploadDraft;
+
     async function submitRequest(e) {
       e.preventDefault();
       const btn = document.getElementById("btnSubmitHotline");
@@ -378,8 +380,8 @@
           ? (document.getElementById("hOtherBrandText").value.trim() || "Otras Marcas")
           : brandSel;
 
-        const reqCode = "SOL-" + new Date().getFullYear() + "-" + Math.floor(1000 + Math.random() * 9000);
-        const reqId = "hr_" + Date.now() + "_" + crypto.randomUUID();
+        let reqCode = "SOL-" + new Date().getFullYear() + "-" + Math.floor(1000 + Math.random() * 9000);
+        let reqId = "hr_" + Date.now() + "_" + crypto.randomUUID();
 
         const newReq = {
           id: reqId,
@@ -404,21 +406,31 @@
           linkedCaseId: ""
         };
 
-        const { evidence: photos, ...metadata } = newReq;
-        newReq.summary = {
-          ...metadata, summaryVersion: 1,
-          evidence: photos.map(({ label, name }) => ({ label, name }))
-        };
+        const { id, requestCode, createdAt, ...fields } = newReq;
+        const fingerprint = JSON.stringify(fields);
+        if (hotlineUploadDraft?.fingerprint === fingerprint) {
+          reqId = hotlineUploadDraft.id;
+          reqCode = hotlineUploadDraft.code;
+        } else hotlineUploadDraft = { id:reqId, code:reqCode, fingerprint };
+        newReq.id = reqId;
+        newReq.requestCode = reqCode;
+        const evidenceList = evidence.map(({name,label}) => ({name,label}));
+        const reservation = { ...newReq, directDriveVersion:1, uploadPending:true, evidence:evidenceList };
+        reservation.summary = { ...reservation, summaryVersion:1 };
         const res = await fetch(`${FIREBASE_DB_URL}/hotlineRequests/${reqId}.json?print=silent`, {
           method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(newReq)
+          headers: { "Content-Type":"application/json", "if-match":"null_etag" },
+          body: JSON.stringify(reservation),
+          signal: AbortSignal.timeout(12000)
         });
-
-        if (!res.ok) {
-          const errText = await res.text();
-          throw new Error(`HTTP ${res.status}: ${errText}`);
-        }
+        if (!res.ok && res.status !== 412) throw new Error("No se pudo registrar la solicitud en Firebase.");
+        const upload = await fetch(SCRIPT_URL,{
+          method:"POST",body:JSON.stringify({action:"uploadHotlineDirect",requestId:reqId,photos:evidence.map(item=>item.url)}),
+          signal:AbortSignal.timeout(90000)
+        });
+        const result = await upload.json();
+        if (!upload.ok || result.status !== "ok") throw new Error(result.message || "No se pudo confirmar el guardado en Drive. Vuelve a pulsar Enviar.");
+        hotlineUploadDraft = null;
 
         document.getElementById("hotlineForm").classList.add("hidden");
         document.getElementById("generatedCodeText").textContent = reqCode;
@@ -426,8 +438,8 @@
         window.scrollTo({ top: 0, behavior: "smooth" });
         hotlineReceiptRequest = { id: reqId, email: newReq.requesterEmail };
         const submittedRequest = hotlineReceiptRequest;
-        document.getElementById("hotlineEvidenceBackupStatus").textContent = "Respaldo de fotos pendiente.";
-        void sendHotlineReceipt(submittedRequest).finally(() => backupHotlineEvidence(submittedRequest));
+        document.getElementById("hotlineEvidenceBackupStatus").textContent = "Fotos guardadas y verificadas en Drive.";
+        void sendHotlineReceipt(submittedRequest);
       } catch (err) {
         alert("No se pudo enviar la solicitud: " + err.message);
       } finally {

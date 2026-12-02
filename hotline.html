@@ -360,8 +360,7 @@
         const evidence = [{
           label: "Foto del Tablero",
           name: "TABLERO_" + dashInput.files[0].name,
-          url: dashDataUrl,
-          viewUrl: dashDataUrl
+          url: dashDataUrl
         }];
 
         const evFiles = Array.from(evInput.files).slice(0, 5);
@@ -370,8 +369,7 @@
           evidence.push({
             label: "Evidencia Fábrica " + (i + 1),
             name: "EVIDENCIA_" + (i + 1) + "_" + evFiles[i].name,
-            url: evUrl,
-            viewUrl: evUrl
+            url: evUrl
           });
         }
 
@@ -406,7 +404,12 @@
           linkedCaseId: ""
         };
 
-        const res = await fetch(`${FIREBASE_DB_URL}/hotlineRequests/${reqId}.json`, {
+        const { evidence: photos, ...metadata } = newReq;
+        newReq.summary = {
+          ...metadata, summaryVersion: 1,
+          evidence: photos.map(({ label, name }) => ({ label, name }))
+        };
+        const res = await fetch(`${FIREBASE_DB_URL}/hotlineRequests/${reqId}.json?print=silent`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(newReq)

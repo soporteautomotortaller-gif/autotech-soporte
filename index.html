@@ -502,13 +502,14 @@
       </nav>
       <div class="glass-system">
         <details id="firebaseTrafficMeter" class="firebase-traffic-meter">
-          <summary aria-label="Uso de datos de Firebase"><span class="firebase-traffic-dot" aria-hidden="true"></span><span id="firebaseTrafficMini">0 B</span></summary>
+          <summary aria-label="Uso de datos de Firebase" title="Descargas del mes en este navegador"><span class="firebase-traffic-dot" aria-hidden="true"></span><span id="firebaseTrafficMini">0 B</span></summary>
           <div class="glass-control firebase-traffic-panel">
-            <strong>Firebase · Esta pestaña</strong>
+            <strong>Firebase · Consumo estimado</strong>
+            <p id="firebaseTrafficMonth"></p>
             <p id="firebaseTrafficStatus" role="status">Sin transferencia activa</p>
             <p id="firebaseTrafficTotals"></p>
             <button type="button" id="trafficAdminOpen" hidden onclick="openTrafficAdmin()">Ver consumo y actividad del equipo</button>
-            <p>Estimación del contenido transferido por esta pestaña. El consumo mensual del proyecto se consulta en Firebase.</p>
+            <p>El detalle de arriba corresponde a esta pestaña. El total de la barra suma las descargas de AutoTech en este navegador desde que se activó el registro mensual.</p>
             <a href="https://console.firebase.google.com/project/autotech-hotline/database/autotech-hotline-default-rtdb/usage" target="_blank" rel="noopener noreferrer">Ver uso mensual en Firebase ↗</a>
           </div>
         </details>
@@ -2728,6 +2729,50 @@
       }
     } catch (error) {}
 
+    const firebaseMonthlyPrefix = "autotech_firebase_month_v1:";
+    const firebasePageCounterId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
+    let firebaseMonthlyKey = "";
+    let firebaseMonthlyLocal = 0;
+    let firebaseMonthlyStored = false;
+
+    function recordFirebaseMonthlyDownload(bytes) {
+      const key = firebaseMonthlyPrefix + trafficDateFormat.format(Date.now()).slice(0,7) + ":" + firebasePageCounterId;
+      if (key !== firebaseMonthlyKey) {
+        firebaseMonthlyKey = key;
+        firebaseMonthlyLocal = 0;
+        firebaseMonthlyStored = false;
+      }
+      firebaseMonthlyLocal += bytes;
+      try {
+        localStorage.setItem(key,String(firebaseMonthlyLocal));
+        firebaseMonthlyStored = true;
+      } catch (error) { firebaseMonthlyStored = false; }
+    }
+
+    function readFirebaseMonthlyDownloads() {
+      const prefix = firebaseMonthlyPrefix + trafficDateFormat.format(Date.now()).slice(0,7) + ":";
+      let total = 0;
+      let includedLocal = false;
+      try {
+        for (let i=0;i<localStorage.length;i++) {
+          const key = localStorage.key(i);
+          if (!key?.startsWith(prefix)) continue;
+          if (key === firebaseMonthlyKey && !firebaseMonthlyStored) continue;
+          const bytes = Number(localStorage.getItem(key));
+          if (Number.isSafeInteger(bytes) && bytes >= 0) total += bytes;
+          if (key === firebaseMonthlyKey) includedLocal = true;
+        }
+      } catch (error) {}
+      return total + (!includedLocal && firebaseMonthlyKey.startsWith(prefix) ? firebaseMonthlyLocal : 0);
+    }
+
+    window.addEventListener("storage",event => {
+      if (!event.key || event.key.startsWith(firebaseMonthlyPrefix)) updateFirebaseTraffic();
+    });
+    document.addEventListener("visibilitychange",() => {
+      if (!document.hidden) updateFirebaseTraffic();
+    });
+
     function firebaseByteLength(text) {
       return typeof TextEncoder === "undefined" ? text.length : new TextEncoder().encode(text).length;
     }
@@ -2742,7 +2787,9 @@
       const meter = document.getElementById("firebaseTrafficMeter");
       if (!meter?.classList?.toggle) return;
       meter.classList.toggle("is-transferring",firebaseTrafficActive > 0);
-      document.getElementById("firebaseTrafficMini").textContent = formatFirebaseTraffic(firebaseTraffic.downloaded);
+      const monthly = formatFirebaseTraffic(readFirebaseMonthlyDownloads());
+      document.getElementById("firebaseTrafficMini").textContent = monthly;
+      document.getElementById("firebaseTrafficMonth").textContent = "Descargado este mes en este navegador: " + monthly;
       document.getElementById("firebaseTrafficStatus").textContent = firebaseTrafficActive > 0 ? "Transferencia en curso" : "Sin transferencia activa";
       document.getElementById("firebaseTrafficTotals").textContent =
         `Descargado: ${formatFirebaseTraffic(firebaseTraffic.downloaded)} · Enviado: ${formatFirebaseTraffic(firebaseTraffic.uploaded)} · ${firebaseTraffic.requests} solicitudes`;
@@ -2771,6 +2818,7 @@
               const text = await readText();
               const bytes = firebaseByteLength(text);
               firebaseTraffic.downloaded += bytes;
+              recordFirebaseMonthlyDownload(bytes);
               measureTraffic(bytes,0,0);
               recordFirebaseTraffic();
               return text;

@@ -654,6 +654,7 @@
               <i class="ph-bold ph-globe text-emerald-600"></i>
             </button>
 
+            <button type="button" id="pdMenu" onclick="openDevelopment()" class="hidden touch-target px-3 py-1.5 rounded-xl bg-white/90 border border-slate-300 text-xs font-semibold text-slate-700">Mi Desarrollo Profesional</button>
             <button type="button" id="glassContactsButton" onclick="openContacts()" aria-label="Directorio de contactos" title="Directorio de contactos" class="touch-target px-3 py-1.5 rounded-xl bg-white/90 border border-slate-300 text-xs font-semibold text-slate-700 flex items-center gap-1.5">
               <i class="ph-bold ph-address-book" aria-hidden="true"></i><span class="hidden sm:inline">Contactos</span>
             </button>
@@ -2187,6 +2188,34 @@
     </div>
   </div>
 
+  <dialog id="caseQuickDialog" aria-labelledby="caseQuickTitle" class="m-auto w-[calc(100%-1.5rem)] max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl p-5 text-slate-900">
+    <div class="flex flex-wrap items-start justify-between gap-2 mb-4">
+      <div class="min-w-0"><p id="caseQuickCode" class="text-xs font-bold text-accent"></p><h2 id="caseQuickTitle" class="text-lg font-bold break-words"></h2></div>
+      <form method="dialog"><button class="rounded-xl border px-3 py-2 text-sm">Cerrar vista rápida</button></form>
+    </div>
+    <div id="caseQuickSummary" class="space-y-3"></div>
+    <section class="mt-4 rounded-2xl border border-slate-200 bg-slate-50/90 p-3 sm:p-4 space-y-3" aria-labelledby="caseQuickNotesTitle">
+      <h3 id="caseQuickNotesTitle" class="text-sm font-extrabold">Registro cronológico de eventos y notas</h3>
+      <form id="caseQuickNoteForm" onsubmit="addInternalNote(event)" class="space-y-2">
+        <label for="caseQuickNote" class="block text-xs font-bold">Nueva nota interna</label>
+        <textarea id="caseQuickNote" rows="2" required placeholder="Registrar avance, decisión o novedad…" class="w-full rounded-xl border border-slate-300 bg-white p-2 text-sm"></textarea>
+        <button type="submit" class="rounded-xl btn-accent px-4 py-2 text-sm font-bold">Registrar nota</button>
+      </form>
+      <p id="caseQuickNoteStatus" role="status" class="text-xs"></p>
+      <div id="caseQuickNotes" class="space-y-2"></div>
+    </section>
+  </dialog>
+
+  <dialog id="pdDialog" class="m-auto w-[calc(100%-1.5rem)] max-w-5xl max-h-[90dvh] rounded-2xl p-5 text-slate-900" aria-labelledby="pdTitle">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <h2 id="pdTitle" class="text-xl font-extrabold">Desarrollo Profesional</h2>
+      <button type="button" id="pdClose" class="rounded-xl border px-3 py-2">Cerrar</button>
+    </div>
+    <p id="pdStatus" role="status" class="text-sm mb-3"></p>
+    <div id="pdGoogle" class="mb-3"></div>
+    <div id="pdBody" class="space-y-4"></div>
+  </dialog>
+
   <dialog id="trainingAttendanceDialog" aria-labelledby="trainingAttendanceTitle" class="m-auto w-[calc(100%-2rem)] max-w-3xl max-h-[89dvh] rounded-2xl p-5 text-slate-900">
     <div class="flex flex-wrap justify-between items-start gap-3 mb-3">
       <div><h2 id="trainingAttendanceTitle" class="font-bold text-lg">Asistencia por enlace y QR</h2><p id="attendanceCourse" class="text-sm"></p></div>
@@ -3582,6 +3611,9 @@
       document.getElementById("authScreen").classList.add("hidden");
       document.getElementById("mainAppContainer").classList.remove("hidden");
       const isAdmin = sessionObj.role === "Administrador";
+      const developmentButton = document.getElementById("pdMenu");
+      developmentButton.textContent = isAdmin ? "Desarrollo Profesional del Equipo" : "Mi Desarrollo Profesional";
+      developmentButton.classList.toggle("hidden", !(isAdmin || sessionObj.role === "Encargado"));
       document.getElementById("loggedUserLabel").textContent = sessionObj.name;
       document.getElementById("loggedRoleBadge").textContent = sessionObj.role;
       document.getElementById("btnAdminUsers").classList.toggle("hidden", !isAdmin);
@@ -3599,7 +3631,7 @@
       refreshNotificationsUI();
     }
 
-    function logoutSession() { attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
+    function logoutSession() { document.getElementById("caseQuickDialog").close(); caseQuickId = ""; pdReset(); attendanceToken = ""; attendanceEl("trainingAttendanceDialog").close(); attendanceEl("attendanceGroups").replaceChildren(); attendanceEl("attendanceDashboard").hidden = true; document.getElementById("calendarEventDialog").close(); document.getElementById("hotlineEvidenceModal").close(); document.getElementById("hotlineMailModal").close(); document.getElementById("brandSettingsModal").close(); visionToken = ""; document.getElementById("imageVisionModal").close(); document.getElementById("caseMediaPreview").close(); document.getElementById("failureReportsModal").close(); document.getElementById("deleteTodoDialog").close(); document.getElementById("contactsModal").close(); document.getElementById("trashModal").close(); currentSession = null; try { sessionStorage.removeItem("autotech_session_v6"); } catch (error) {} document.getElementById("mainAppContainer").classList.add("hidden"); document.getElementById("authScreen").classList.remove("hidden"); }
     function isCurrentAdmin() { return currentSession && currentSession.role === "Administrador"; }
     function isCoordinatorOrAdmin() { return currentSession && (currentSession.role === "Administrador" || currentSession.role === "Coordinador"); }
     function updatePendingBadge() { const badge = document.getElementById("pendingUsersBadge"); const count = (state.pendingUsers || []).length; if (count > 0 && isCurrentAdmin()) { badge.textContent = count; badge.classList.remove("hidden"); } else badge.classList.add("hidden"); }
@@ -3829,6 +3861,462 @@
         xlsx.writeFile(book, "Historial_asistencia_Automotor.xlsx");
         attendanceEl("attendanceStatus").textContent = "Historial descargado.";
       });
+    }
+
+    const pdScale = [
+      "No tengo esta competencia o todavía no puedo demostrarla.",
+      "Tengo conocimientos básicos, pero necesito asistencia constante.",
+      "Puedo realizar la actividad con asistencia ocasional.",
+      "Puedo realizar la actividad de forma autónoma dentro de mis atribuciones.",
+      "Domino la actividad y puedo enseñar o guiar a otras personas."
+    ];
+    const pdReflections = { fortalezas:"Fortalezas", dificultades:"Dificultades", capacitacion:"Capacitación deseada", apoyo:"Apoyo requerido", objetivo:"Objetivo a seis meses" };
+    const pdEl = id => document.getElementById(id);
+    const pdEsc = value => escapeHtml(String(value ?? ""));
+    const pdDate = date => date ? new Intl.DateTimeFormat("es-PY", {dateStyle:"medium",timeZone:"America/Asuncion"}).format(new Date(date)) : "Sin fecha";
+    const pdScore = score => Number(score).toLocaleString("es-PY",{minimumFractionDigits:1,maximumFractionDigits:1});
+    const pdButton = (id,label) => `<button type="button" id="${id}" class="rounded-xl border px-3 py-2 text-sm font-bold">${label}</button>`;
+    const pdCard = (title,body) => `<section class="rounded-2xl border p-4 space-y-2"><h3 class="font-bold">${title}</h3>${body}</section>`;
+    const pdInput = (name,label,type="text",value="",attributes="") => `<label class="block text-sm">${label}<input name="${name}" type="${type}" value="${pdEsc(value)}" ${attributes} class="block w-full rounded-lg border p-2"></label>`;
+    const pdArea = (name,label,value="",limit=1500) => `<label class="block text-sm">${label}<textarea name="${name}" maxlength="${limit}" rows="2" class="block w-full rounded-lg border p-2">${pdEsc(value)}</textarea></label>`;
+    let pdToken = "";
+    let pdView = null, pdTeam = null, pdPerson = "", pdCurrent = null;
+    let pdStep = 0, pdDraft = null, pdDirty = false, pdTimer, pdSaving = Promise.resolve(true), pdWorking = false;
+
+    async function pdCall(action, fields={}) {
+      const session = currentSession;
+      const response = await fetch(SCRIPT_URL,{method:"POST",body:JSON.stringify({ ...fields, action, token:pdToken }),signal:AbortSignal.timeout(25000)});
+      if (!response.ok) throw new Error("No se pudo conectar con el módulo.");
+      const result = await response.json();
+      if (currentSession !== session) throw new Error("La sesión cambió.");
+      if (result.status !== "ok") throw new Error(result.message || "El módulo aún no está disponible en Apps Script.");
+      if (result.actor && (result.actor.id !== currentSession?.id || result.actor.role !== currentSession?.role)) {
+        pdToken = "";
+        throw new Error("Verifica con la cuenta de Google vinculada a tu sesión de AutoTech.");
+      }
+      return result;
+    }
+
+    function pdStatus(message) { pdEl("pdStatus").textContent = message; }
+
+    function pdBind(id, event, fn) { pdEl(id)?.addEventListener(event,fn); }
+
+    function pdReset() {
+      clearTimeout(pdTimer);
+      pdToken = ""; pdDraft = null; pdDirty = false; pdView = null; pdTeam = null; pdPerson = ""; pdCurrent = null;
+      pdEl("pdDialog").close();
+      pdEl("pdBody").replaceChildren();
+      pdEl("pdGoogle").replaceChildren();
+    }
+
+    async function pdWork(work) {
+      if (pdWorking || !currentSession) return;
+      pdWorking = true;
+      pdStatus("Procesando…");
+      try { await work(); }
+      catch (error) {
+        pdStatus(error.message || "No se pudo completar la operación.");
+        if (/verificación de Google venció|cuenta de Google vinculada/.test(error.message)) {
+          pdToken = "";
+          try { await pdSignIn(); } catch (ignored) {}
+        }
+      } finally { pdWorking = false; }
+    }
+
+    async function openDevelopment() {
+      if (!["Administrador","Encargado"].includes(currentSession?.role)) return;
+      const modal = pdEl("pdDialog");
+      if (modal.open) return;
+      pdEl("pdTitle").textContent = isCurrentAdmin() ? "Desarrollo Profesional del Equipo" : "Mi Desarrollo Profesional";
+      modal.showModal();
+      if (pdDraft) { pdRenderDraft(); return; }
+      await pdWork(pdToken ? pdRefresh : pdSignIn);
+    }
+
+    async function pdSignIn() {
+      const {clientId} = await pdCall("pdConfig");
+      await loadVisionGoogleLibrary();
+      const slot = pdEl("pdGoogle");
+      if (!pdEl("pdDialog").open || !currentSession) return;
+      pdStatus("Verifica la cuenta de Google vinculada a tu usuario de AutoTech.");
+      slot.replaceChildren();
+      google.accounts.id.initialize({client_id:clientId,callback:result => {
+        if (!pdEl("pdDialog").open || !currentSession) return;
+        pdToken = result.credential;
+        pdWork(async () => {
+          if (pdDraft && pdDirty) {
+            await pdCall("pdMine");
+            slot.replaceChildren();
+            pdRenderDraft();
+          } else await pdRefresh();
+        });
+      }});
+      google.accounts.id.renderButton(slot,{theme:"outline",text:"signin_with",locale:"es"});
+    }
+
+    async function pdRefresh() {
+      const session = currentSession;
+      const result = await pdCall(isCurrentAdmin() ? "pdTeam" : "pdMine");
+      if (currentSession !== session || !pdEl("pdDialog").open) return;
+      pdEl("pdGoogle").replaceChildren();
+      pdStatus("");
+      if (isCurrentAdmin()) { pdTeam = result; pdRenderTeam(); }
+      else { pdView = result; pdRenderMine(); }
+    }
+
+    async function pdCloseDialog() {
+      if (pdWorking) return;
+      if (pdDraft && !(await pdSaveDraft())) return;
+      pdDraft = null;
+      pdEl("pdDialog").close();
+      pdEl("pdBody").replaceChildren();
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      pdBind("pdClose","click",pdCloseDialog);
+      pdBind("pdDialog","cancel",event => { event.preventDefault(); pdCloseDialog(); });
+    });
+
+    function pdRenderMine() {
+      const draft = pdView.assessments.find(a => a.status === "borrador");
+      const history = pdView.assessments.filter(a => a.result);
+      const latest = history.at(-1);
+      pdCurrent = history.find(a => a.id === pdCurrent?.id) || latest;
+      pdEl("pdBody").innerHTML = pdCard(pdEsc(pdView.actor.name),
+        `<p>Última evaluación: ${latest ? pdDate(latest.finished)+" · "+pdEsc(latest.result.level) : "pendiente"}. Próxima: ${pdView.next ? pdDate(pdView.next) : "disponible"}.</p>
+        ${draft || pdView.eligible ? pdButton("pdStart",draft ? "Continuar borrador" : "Iniciar autoevaluación") : ""}`) +
+        (pdCurrent ? pdHistoryMenu(history,pdCurrent) + pdResult(pdCurrent,history) + pdPlans(pdCurrent,false,pdView.trainings) : "<p>Los resultados y el plan aparecerán aquí al finalizar tu primera autoevaluación.</p>");
+      pdBind("pdStart","click",() => pdWork(async () => {
+        pdDraft = (await pdCall("pdStart")).assessment;
+        pdStep = 0; pdDirty = false; pdStatus("");
+        pdRenderDraft();
+      }));
+      pdBind("pdHistory","change",e => { pdCurrent = history.find(item => item.id === e.target.value); pdRenderMine(); });
+      pdBind("pdExport","click",() => pdExport([pdCurrent]));
+      pdBind("pdPrint","click",() => pdPrint([pdCurrent]));
+      pdBindPlans(pdCurrent,false);
+    }
+
+    function pdRenderDraft() {
+      const a = pdDraft, dimensions = a.questionnaire.dimensions;
+      const byId = Object.fromEntries(a.answers.map(answer => [answer.id,answer]));
+      let content;
+      if (pdStep < dimensions.length) {
+        const dimension = dimensions[pdStep];
+        content = pdCard(pdEsc(dimension.name), dimension.questions.map(q => {
+          const answer = byId[q.id];
+          return `<fieldset data-q="${q.id}" class="rounded-xl border p-3 my-3 space-y-1"><legend class="font-semibold px-1">${q.id} · ${pdEsc(q.text)}</legend>
+            ${pdScale.map((label,value) => `<label class="flex items-start gap-2 text-sm"><input class="mt-1" type="radio" name="${q.id}" value="${value}" ${answer?.value === value ? "checked" : ""}> ${value} · ${label}</label>`).join("")}
+            <label class="flex items-center gap-2 text-sm mt-2"><input type="checkbox" data-practice ${answer?.noPractice ? "checked" : ""}> Sin oportunidad de practicar</label>
+            ${pdArea("note","Nota opcional",answer?.note,500)}</fieldset>`;
+        }).join(""));
+      } else if (pdStep === dimensions.length) {
+        content = pdCard("Reflexión personal opcional",Object.entries(pdReflections).map(([key,label]) => pdArea(key,label,a.reflection[key])).join(""));
+      } else {
+        content = pdCard("Revisar antes de confirmar",dimensions.map(d => `<details class="border rounded-xl p-2"><summary>${pdEsc(d.name)}</summary><ul class="text-sm pl-3">${d.questions.map(q => `<li>${pdEsc(q.text)} · <strong>${byId[q.id] ? byId[q.id].value+"/4" : "Pendiente"}</strong>${byId[q.id]?.noPractice ? " · Sin oportunidad de practicar" : ""}</li>`).join("")}</ul></details>`).join("") +
+          (a.answers.length === 64 ? pdButton("pdFinish","Confirmar y finalizar") : "<p>Completa todas las respuestas para finalizar.</p>"));
+      }
+      pdEl("pdBody").innerHTML = `<p>Esta autoevaluación busca identificar oportunidades de desarrollo, no sancionar. Respondé según tu capacidad actual y las actividades que podés realizar en la práctica. No hay respuestas correctas o incorrectas. Una puntuación baja indica una oportunidad de aprendizaje.</p>
+        <p class="text-sm">Escalar decisiones fuera de tus atribuciones es una buena práctica. La falta de ocasión para practicar se registra como contexto de la respuesta.</p>
+        <div><span id="pdCount">${a.answers.length} de 64 respondidas</span> · Paso ${pdStep+1} de 10 <progress id="pdProgressMeter" class="block w-full" max="64" value="${a.answers.length}" aria-labelledby="pdCount"></progress></div>
+        <div id="pdQuestions">${content}</div><div class="flex flex-wrap gap-2">
+        ${pdStep > 0 ? pdButton("pdPrev","Anterior") : ""}${pdStep < 9 ? pdButton("pdNext","Siguiente") : ""}${pdButton("pdSave","Guardar ahora")}</div>`;
+      pdBind("pdQuestions","input",event => {
+        const field = event.target, q = field.closest("[data-q]");
+        if (q) {
+          const choice = q.querySelector("input[type=radio]:checked");
+          if (!choice) return;
+          const answer = {id:q.dataset.q,value:Number(choice.value),noPractice:q.querySelector("[data-practice]").checked,note:q.querySelector("textarea").value};
+          const index = a.answers.findIndex(row => row.id === answer.id);
+          if (index < 0) a.answers.push(answer);
+          else a.answers[index] = answer;
+          pdEl("pdCount").textContent = a.answers.length + " de 64 respondidas";
+          pdEl("pdProgressMeter").value = a.answers.length;
+        } else if (field.name) a.reflection[field.name] = field.value;
+        pdDirty = true;
+        pdStatus("Cambios pendientes de guardar…");
+        clearTimeout(pdTimer);
+        pdTimer = setTimeout(pdSaveDraft,650);
+      });
+      pdBind("pdPrev","click",() => { pdStep--; pdRenderDraft(); pdEl("pdQuestions").querySelector("input,textarea,summary")?.focus(); });
+      pdBind("pdNext","click",() => { pdStep++; pdRenderDraft(); pdEl("pdQuestions").querySelector("input,textarea,summary")?.focus(); });
+      pdBind("pdSave","click",pdSaveDraft);
+      pdBind("pdFinish","click",() => pdWork(async () => {
+        if (!(await pdSaveDraft())) return;
+        const draft = pdDraft;
+        await pdCall("pdFinish",{assessment:draft.id,revision:draft.revision,answers:draft.answers,reflection:draft.reflection});
+        pdDraft = null; pdCurrent = null; await pdRefresh();
+      }));
+    }
+
+    function pdSaveDraft() {
+      clearTimeout(pdTimer);
+      pdSaving = pdSaving.then(async () => {
+        const draft = pdDraft;
+        if (!draft || !pdDirty) return true;
+        pdDirty = false;
+        try {
+          const result = await pdCall("pdSave",{assessment:draft.id,revision:draft.revision,answers:draft.answers,reflection:draft.reflection});
+          draft.revision = result.assessment.revision;
+          if (!pdDirty && pdDraft === draft) pdStatus("Borrador guardado.");
+          return true;
+        } catch (error) {
+          if (pdDraft === draft) {
+            pdDirty = true; pdStatus(error.message);
+            if (/borrador cambió/.test(error.message)) {
+              pdEl("pdStatus").append(" ", attendanceButton("Recuperar borrador guardado", () => {
+                if (!confirm("¿Descartar los cambios de esta pestaña y recuperar el borrador guardado?")) return;
+                pdWork(async () => {
+                  pdDraft = (await pdCall("pdStart")).assessment;
+                  pdDirty = false;
+                  pdStatus("Borrador recuperado.");
+                  pdRenderDraft();
+                });
+              }));
+            }
+            if (/verificación de Google venció/.test(error.message)) await pdSignIn().catch(() => {});
+          }
+          return false;
+        }
+      });
+      return pdSaving;
+    }
+
+    function pdHistoryMenu(history,a) {
+      return `<div class="flex flex-wrap items-end gap-2"><label class="text-sm">Historial<select id="pdHistory" class="block rounded-xl border p-2">${history.slice().reverse().map(row => `<option value="${pdEsc(row.id)}" ${row.id === a.id ? "selected" : ""}>${pdDate(row.finished)} · ${pdEsc(row.version)} · ${pdScore(row.result.score)}%</option>`).join("")}</select></label>${pdButton("pdExport","Descargar Excel")}${pdButton("pdPrint","Imprimir / PDF")}</div>`;
+    }
+
+    function pdRadar(dimensions) {
+      const point = (index,radius) => {
+        const angle = index*Math.PI/4-Math.PI/2;
+        return [110+radius*Math.cos(angle),110+radius*Math.sin(angle)];
+      };
+      const polygon = radius => dimensions.map((d,i) => point(i,radius).join(",")).join(" ");
+      return `<svg viewBox="0 0 220 220" class="w-full max-w-[220px]" role="img" aria-label="Radar de las ocho dimensiones; los valores también se muestran en la lista"><title>Radar de competencias</title>
+       ${[20,40,60,80].map(r => `<polygon points="${polygon(r)}" fill="none" stroke="currentColor" opacity=".3"/>`).join("")}
+       ${dimensions.map((d,i) => {const [x,y] = point(i,98); return `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" fill="currentColor" font-size="9">${pdEsc(d.id)}</text>`;}).join("")}
+       <polygon points="${dimensions.map((d,i) => point(i,d.score*.8).join(",")).join(" ")}" fill="#0284c7" fill-opacity=".28" stroke="#0284c7" stroke-width="2"/></svg>`;
+    }
+
+    function pdResult(a,history) {
+      const r = a.result;
+      const index = history.indexOf(a), previous = history[index-1];
+      const movement = previous ? (a.compatibility === previous.compatibility ? `Evolución: ${pdScore(r.score-previous.result.score)} puntos porcentuales.` : "Las versiones de estas evaluaciones no son compatibles para comparar.") : "";
+      const rec = r.recommendations;
+      const breakdown = [rec.filter(item => item.value < 3),rec.filter(item => item.sources.some(q => q.value === 3)),rec.filter(item => item.sources.some(q => q.value === 4))];
+      return pdCard("Resultado de autoevaluación",`<p class="text-xl font-bold">${pdScore(r.score)}% · ${pdEsc(r.level)}</p>
+        <p>${pdDate(a.finished)} · ${pdEsc(a.version)} · Meta ${pdScore(a.target)}% · Brecha ${pdScore(r.gap)} puntos. ${movement}</p>
+        <p class="text-sm">Competencias autopercibidas. La escala 3 representa autonomía dentro de las atribuciones. La meta es aspiracional y el resultado no constituye certificación ni criterio único para decisiones laborales.</p>
+        <div class="grid sm:grid-cols-[220px_1fr] items-center gap-4">${pdRadar(r.dimensions)}<ul class="space-y-2">${r.dimensions.map(d => `<li class="text-sm">${pdEsc(d.id+" "+d.name)} · ${pdScore(d.score)}% · ${pdEsc(d.level)} · Brecha ${pdScore(d.gap)}<meter class="block w-full" min="0" max="100" value="${d.score}"></meter></li>`).join("")}</ul></div>`) +
+        pdCard("Acciones iniciales sugeridas", `<ol class="list-decimal pl-5">${breakdown[0].slice(0,3).map(item => `<li>${pdEsc(item.training)} · ${pdEsc(item.priority)}</li>`).join("") || "<li>Sin brechas prioritarias.</li>"}</ol>`) +
+        pdCard("Recomendaciones por competencia",breakdown.map((items,i) => `<details ${i===0 ? "open" : ""}><summary>${["Brechas","Perfeccionamiento","Fortalezas"][i]} (${items.length})</summary>${items.map(item => pdRecommendation(item,i)).join("") || "<p>Sin registros.</p>"}</details>`).join("")) +
+        pdCard("Respuestas y reflexión",`<details><summary>Consultar respuestas originales</summary><ul class="text-sm space-y-1">${a.questionnaire.dimensions.flatMap(d => d.questions).map(q => {
+          const answer = a.answers.find(row => row.id === q.id);
+          return `<li>${pdEsc(q.text)} · ${answer.value}/4 ${answer.noPractice ? "· Sin oportunidad de practicar" : ""} ${pdEsc(answer.note)}</li>`;
+        }).join("")}</ul></details>${Object.entries(pdReflections).map(([key,label]) => `<p><strong>${label}</strong> · ${pdEsc(a.reflection[key] || "Sin respuesta")}</p>`).join("")}
+        ${(a.observations || []).map(item => `<p class="border rounded-lg p-2">${pdDate(item.date)} · ${pdEsc(item.by)} · ${pdEsc(item.note)}</p>`).join("")}`);
+    }
+
+    function pdRecommendation(item,category) {
+      const sources = item.sources.filter(q => category === 2 ? q.value === 4 : category === 1 ? q.value === 3 : q.value < 3);
+      return `<details class="border rounded-xl p-2 my-2"><summary>${pdEsc(item.training)} · ${category === 2 ? "Fortaleza" : category === 1 ? "Perfeccionamiento" : pdEsc(item.priority)}</summary>
+      <ul class="list-disc pl-5">${sources.map(q => `<li>${pdEsc(q.text)} · ${q.value}/4 · ${pdEsc(q.practice)} · Evidencia: ${pdEsc(q.evidence)}</li>`).join("")}</ul>
+      <p>Modalidad: ${pdEsc(category === 2 ? "Transferencia previa validación" : category === 1 ? "Casos de mayor complejidad" : item.modality)}</p>
+      <p>Resultado: ${pdEsc(item.expected)}</p><p>Objetivo: ${pdEsc(category === 2 ? "Transferir conocimientos previa validación." : category === 1 ? "Consolidar la autonomía en casos complejos." : item.objective)}</p></details>`;
+    }
+
+    function pdPlans(a,admin,trainings) {
+      if (!a) return "";
+      const inputs = admin ? "" : "<p>Los avances quedan registrados por separado de las respuestas.</p>";
+      return pdCard("Plan de Desarrollo Individual",inputs+(a.plan.map(p => {
+        const course = trainings.find(t => t.id === p.trainingId);
+        const editable = admin ? p.state === "pendiente de validación" : p.state !== "validado";
+        const progress = p.progress.map(entry => `<li>${pdDate(entry.at)} · ${pdEsc(entry.note)} ${entry.evidence ? `· <a class="underline" target="_blank" rel="noopener noreferrer" href="${pdEsc(entry.evidence)}">Ver evidencia</a>` : ""}</li>`).join("");
+        return `<details class="rounded-xl border p-3"><summary>${pdEsc(p.training)} · ${pdEsc(p.state)} · ${pdEsc(p.priority)}</summary>
+          <ul class="text-sm">${p.sources.map(q => `<li>${pdEsc(q.id+" "+q.text)} · ${q.value}/4</li>`).join("")}</ul>
+          <p>Objetivo: ${pdEsc(p.objective)} · Plazo: ${p.deadline ? pdEsc(p.deadline) : "Por acordar"} · Responsable: ${pdEsc((admin ? pdTeam?.people.find(x => x.id === p.responsible)?.name : pdView?.actor.name) || p.responsible)}</p>
+          <p>Modalidad: ${pdEsc(p.modality)} · Actividad: ${pdEsc(p.practice)}</p><p>Resultado: ${pdEsc(p.expected)} · Evidencia: ${pdEsc(p.requiredEvidence)}</p>
+          ${course ? `<p>Entrenamiento vinculado: ${pdEsc(course.title)} · ${pdEsc(course.category || "")} · ${pdEsc(course.stage || "Sin etapa")}</p>` : p.trainingId ? "<p>El entrenamiento vinculado no está disponible.</p>" : ""}
+          <p>${pdEsc(p.adminNote)} ${p.validated ? "· Validado el "+pdDate(p.validated) : ""}</p>
+          <ul class="text-sm space-y-1">${(p.trainingHistory || []).map(entry => `<li>${pdDate(entry.at)} · Etapa del entrenamiento: ${pdEsc(entry.stage)}</li>`).join("")}${progress}</ul>
+          ${editable ? `<form data-pd-plan="${pdEsc(p.id)}" class="space-y-2 border-t mt-2 pt-2">
+            ${pdArea("note",admin ? "Comentarios de validación" : "Avance")}
+            ${admin ? "" : pdInput("evidence","Enlace HTTPS de evidencia","url","",'maxlength="500"')}
+            <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="confirm" ${admin ? "checked" : ""}> ${admin ? "Validar y cerrar; desmarca para devolver" : "Enviar a validación"}</label>
+            <button class="rounded-lg border px-3 py-2">${admin ? "Guardar validación" : "Registrar avance"}</button></form>` : ""}</details>`;
+      }).join("") || "<p>Las asignaciones aprobadas aparecerán aquí.</p>"));
+    }
+
+    function pdBindPlans(a,admin) {
+      if (!a) return;
+      pdEl("pdBody").querySelectorAll("[data-pd-plan]").forEach(form => form.addEventListener("submit",event => {
+        event.preventDefault();
+        pdWork(async () => {
+          const fields = new FormData(form);
+          await pdCall(admin ? "pdValidate" : "pdProgress",{userId:pdPerson,assessment:a.id,item:form.dataset.pdPlan,note:fields.get("note"),evidence:fields.get("evidence"),accept:fields.has("confirm"),submit:fields.has("confirm")});
+          if (admin) await pdOpenPerson(pdPerson);
+          else await pdRefresh();
+        });
+      }));
+    }
+
+    function pdRenderTeam() {
+      const people = pdTeam.people;
+      const evaluated = people.filter(p => p.history.length);
+      const latest = p => p.history.at(-1);
+      const comparable = evaluated.length > 1 && evaluated.every(p => latest(p).compatibility === latest(evaluated[0]).compatibility);
+      const grouped = new Map();
+      for (const p of evaluated) for (const r of latest(p).needs) {
+        const key = r.id + "|" + r.training;
+        if (!grouped.has(key)) grouped.set(key,{training:r.training,selections:[]});
+        grouped.get(key).selections.push({userId:p.id,assessment:latest(p).id,recommendation:r.id,name:p.name,training:r.training,value:r.value});
+      }
+      pdEl("pdBody").innerHTML = pdCard("Equipo",`<p class="text-sm">Resultados autopercibidos y validación práctica por separado. No usar el puntaje como criterio único para decisiones laborales.</p>
+        <div class="space-y-2">${people.map((p,i) => `<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2">
+        <span><strong>${pdEsc(p.name)}</strong> · ${p.draft ? "Borrador" : latest(p) ? "Finalizada" : "Pendiente"} ${latest(p) ? "· "+pdDate(latest(p).finished)+" · "+pdScore(latest(p).score)+"%" : ""}</span>${pdButton("pdPerson"+i,"Ver detalle")}</div>`).join("") || "<p>No hay encargados habilitados.</p>"}</div>
+        <div class="flex flex-wrap gap-2">${pdButton("pdTeamExcel","Descargar Excel del equipo")}${pdButton("pdTeamPrint","Imprimir equipo / PDF")}</div>`) +
+        pdCard("Comparar dimensiones",comparable ? `<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr><th scope="col">Dimensión</th>${evaluated.map(p => `<th scope="col">${pdEsc(p.name)}</th>`).join("")}</tr></thead><tbody>
+        ${latest(evaluated[0]).dimensions.map(d => `<tr><th scope="row" class="text-left py-1">${pdEsc(d.name)}</th>${evaluated.map(p => `<td class="text-center">${pdScore(latest(p).dimensions.find(x => x.id===d.id).score)}%</td>`).join("")}</tr>`).join("")}</tbody></table></div>` :
+        `<p>${evaluated.length > 1 ? "Las últimas versiones no son compatibles para comparar." : "Se necesitan dos evaluaciones finalizadas para comparar."}</p>`) +
+        pdCard("Necesidades de formación del equipo",`<p>Selecciona recomendaciones para asignar formación a una o varias personas.</p>`+`<ul class="list-disc pl-5 text-sm">${[...grouped.values()].map(g => `<li>${pdEsc(g.training)} · ${g.selections.length} ${g.selections.length === 1 ? "persona" : "personas"}</li>`).join("")}</ul>` +
+          pdAssignment([...grouped.values()].flatMap(group => group.selections))) +
+        pdSettings();
+      people.forEach((p,i) => pdBind("pdPerson"+i,"click",() => pdWork(() => pdOpenPerson(p.id))));
+      pdBind("pdTeamExcel","click",() => pdTeamExport(false));
+      pdBind("pdTeamPrint","click",() => pdTeamExport(true));
+      pdBindAssignment();
+      pdBindSettings();
+    }
+
+    async function pdOpenPerson(id) {
+      const view = await pdCall("pdPerson",{userId:id});
+      if (!pdEl("pdDialog").open || !isCurrentAdmin()) return;
+      pdPerson = id;
+      const person = pdTeam.people.find(p => p.id === id);
+      const history = view.assessments.filter(a => a.result);
+      pdCurrent = history.find(a => a.id === pdCurrent?.id) || history.at(-1);
+      pdEl("pdBody").innerHTML = pdButton("pdBack","Volver al equipo") +
+        pdCard(pdEsc(person.name),`<p>${history.length} evaluaciones finalizadas · ${view.assessments.some(a => a.status === "borrador") ? "Tiene borrador" : "Sin borrador"}.</p>${pdButton("pdReattempt","Habilitar próxima evaluación")}`) +
+        (pdCurrent ? pdHistoryMenu(history,pdCurrent) + pdResult(pdCurrent,history) + pdPlans(pdCurrent,true,view.trainings) +
+          pdCard("Asignar o reprogramar formación",pdAssignment(pdCurrent.result.recommendations.map(r => ({userId:id,assessment:pdCurrent.id,recommendation:r.id,name:person.name,training:r.training,value:r.value})))) +
+          pdCard("Observación del administrador",`<form id="pdObservation" class="space-y-2">${pdArea("note","Comentarios")}${pdButton("pdObservationSave","Registrar observación")}</form>`) : "");
+      pdStatus("");
+      pdBind("pdBack","click",() => pdWork(pdRefresh));
+      pdBind("pdHistory","change",e => { pdCurrent = history.find(a => a.id === e.target.value); pdWork(() => pdOpenPerson(id)); });
+      pdBind("pdExport","click",() => pdExport([pdCurrent],person.name));
+      pdBind("pdPrint","click",() => pdPrint([pdCurrent],person.name));
+      pdBind("pdReattempt","click",() => pdWork(async () => {
+        await pdCall("pdReattempt",{userId:id});
+        pdStatus("Se habilitó un nuevo intento para esta persona.");
+      }));
+      pdBind("pdObservationSave","click",() => pdWork(async () => {
+        await pdCall("pdObserve",{userId:id,assessment:pdCurrent.id,note:pdEl("pdObservation").elements.note.value});
+        await pdOpenPerson(id);
+      }));
+      pdBindPlans(pdCurrent,true);
+      pdBindAssignment(id);
+    }
+
+    let pdSelections = [];
+    function pdAssignment(items) {
+      pdSelections = items;
+      if (!items.length) return "<p>Sin recomendaciones para asignar.</p>";
+      return `<form id="pdAssign" class="space-y-2">
+        <fieldset class="max-h-56 overflow-auto border rounded-lg p-2"><legend>Personas y recomendaciones</legend>
+        ${items.map((r,i) => `<label class="flex items-start gap-2 py-1 text-sm"><input class="mt-1" type="checkbox" name="selection" value="${i}"> ${pdEsc(r.training)} · ${pdEsc(r.name)} · ${r.value}/4</label>`).join("")}</fieldset>
+        <label class="block text-sm">Vincular a entrenamiento existente<select name="trainingId" class="block w-full border rounded-lg p-2"><option value="">Acción del PDI sin curso vinculado</option>
+        ${pdTeam.trainings.map(t => `<option value="${pdEsc(t.id)}">${pdEsc([t.title,t.category,t.date,t.stage].filter(Boolean).join(" · "))}</option>`).join("")}</select></label>
+        ${pdButton("pdNewTraining","Crear entrenamiento en la web")}
+        <p class="text-sm">Horizontes sugeridos: ${pdTeam.settings.horizons.join(" / ")} días. La fecha es opcional.</p>
+        ${pdInput("deadline","Fecha objetivo","date")}
+        <details><summary>Personalizar propuesta y objetivos</summary>
+        ${pdArea("modality","Modalidad","",250)}${pdArea("practice","Actividad práctica","",4000)}${pdArea("expected","Resultado esperado","",1000)}
+        ${pdArea("evidence","Evidencia requerida","",4000)}${pdArea("objective","Objetivo","",1000)}${pdArea("note","Observaciones del administrador")}</details>
+        <button class="rounded-xl border px-3 py-2 font-bold">Asignar o reprogramar</button></form>`;
+    }
+
+    function pdBindAssignment(person="") {
+      let operation = "";
+      pdBind("pdAssign","input",() => { operation = ""; });
+      pdBind("pdNewTraining","click",() => {
+        pdEl("pdDialog").close();
+        switchAppMode("entrenamiento");
+        openTaskModal();
+      });
+      pdBind("pdAssign","submit",event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        pdWork(async () => {
+          const fields = new FormData(form);
+          operation ||= crypto.randomUUID();
+          await pdCall("pdAssign",{...Object.fromEntries(fields),operation,selections:fields.getAll("selection").map(index => pdSelections[Number(index)])});
+          if (person) await pdOpenPerson(person);
+          else await pdRefresh();
+          pdStatus("Asignaciones guardadas.");
+        });
+      });
+    }
+
+    function pdSettings() {
+      const s = pdTeam.settings;
+      return pdCard("Configuración y versiones",`<form id="pdSettings" class="space-y-2">
+        <div class="grid sm:grid-cols-2 gap-2">${pdInput("target","Meta porcentual","number",s.target,'min="0" max="100" step="0.1" required')}
+        ${pdInput("months","Periodicidad en meses","number",s.months,'min="1" max="36" required')}
+        ${s.horizons.map((h,i) => pdInput("h"+i,"Horizonte "+(i+1)+" en días","number",h,'min="1" max="730" required')).join("")}</div>
+        <details><summary>Editar catálogo y publicar una nueva versión</summary><p class="text-sm">Versión actual: ${pdEsc(s.current)}. Cambia el ID de la copia antes de publicar. Se conserva el cuestionario de cada evaluación.</p>
+        <label class="flex gap-2"><input type="checkbox" name="publish"> Publicar la versión editada</label>
+        <label class="block text-sm">Cuestionario y recomendaciones en JSON<textarea name="version" rows="12" spellcheck="false" class="block w-full border rounded-lg p-2 font-mono">${pdEsc(JSON.stringify(s.versions.find(v=>v.id===s.current),null,2))}</textarea></label></details>
+        <button class="rounded-xl border px-3 py-2">Guardar configuración</button></form>`);
+    }
+
+    function pdBindSettings() {
+      pdBind("pdSettings","submit",event => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        pdWork(async () => {
+          let version;
+          if (fields.has("publish")) {
+            try { version = JSON.parse(fields.get("version")); }
+            catch (error) { throw new Error("Revisa el formato JSON de la nueva versión."); }
+          }
+          await pdCall("pdSettings",{target:Number(fields.get("target")),months:Number(fields.get("months")),horizons:[0,1,2].map(i=>Number(fields.get("h"+i))),version});
+          await pdRefresh();
+          pdStatus("Configuración guardada.");
+        });
+      });
+    }
+
+    function pdExportRows(items) {
+      return [["Colaborador","Fecha","Versión","General (%)","Nivel","Meta (%)","Dimensión","Resultado (%)"], ...items.flatMap(a => a.result.dimensions.map(d =>
+        [a.name || pdView?.actor.name || "",pdDate(a.finished),a.version,a.result.score,a.result.level,a.target,d.name,d.score]))];
+    }
+
+    function pdExport(items,name) {
+      return pdWork(async () => {
+        const rows = pdExportRows(items.map(a=>({...a,name:name || a.name})));
+        const xlsx = await loadExcelLibrary();
+        const book = xlsx.utils.book_new();
+        xlsx.utils.book_append_sheet(book,xlsx.utils.aoa_to_sheet(rows),"Resultados");
+        xlsx.writeFile(book,"Desarrollo_Profesional.xlsx");
+        pdStatus("Excel descargado.");
+      });
+    }
+
+    function pdPrint(items,name,win) {
+      const popup = win || window.open("","_blank");
+      if (!popup) { pdStatus("Permite las ventanas emergentes para imprimir."); return; }
+      popup.opener = null;
+      const rows = pdExportRows(items.map(a=>({...a,name:name || a.name})));
+      popup.document.write(`<html lang="es"><head><meta charset="utf-8"><title>Desarrollo Profesional</title><style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aaa;padding:6px;text-align:left}th{background:#eee}</style></head><body><h1>Desarrollo Profesional</h1><table>${rows.map((row,i)=>`<tr>${row.map(value=>`<${i?"td":"th"}>${pdEsc(value)}</${i?"td":"th"}>`).join("")}</tr>`).join("")}</table></body></html>`);
+      popup.document.close();
+      popup.focus();
+      popup.print();
+    }
+
+    function pdTeamExport(print) {
+      const items = pdTeam.people.flatMap(person => person.history.map(a=>({...a,name:person.name,result:{score:a.score,level:a.level,dimensions:a.dimensions}})));
+      if (print) pdPrint(items);
+      else pdExport(items);
     }
 
     async function restoreTabSession() {
@@ -4621,7 +5109,8 @@
                         <span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-red-600 text-white">🚨 RECLAMO / REINGRESO #${t.claimCount || 1}</span>
                       </div>
                     ` : ""}
-                    ${isEnt ? `<div class="flex flex-wrap items-center gap-1"><span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">${escapeHtml(t.trainingData.stage)}</span>${t.brand ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-white">${escapeHtml(t.brand)}</span>` : ""}</div>` : `<div class="flex flex-wrap items-center gap-1">${t.brand ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#004B93] text-white">${escapeHtml(t.brand)}</span>` : ""}${t.isVor ? `<span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-rose-600 text-white">🚨 VOR</span>` : ""}${t.hotlineStatus || t.factoryTicketCode ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-900">${escapeHtml(t.factoryTicketCode || t.hotlineStatus)}</span>` : ""}</div>`}
+                    ${isEnt ? `<div class="flex flex-wrap items-center gap-1"><span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">${escapeHtml(t.trainingData.stage)}</span>${t.brand ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-white">${escapeHtml(t.brand)}</span>` : ""}</div>` : `<div class="flex flex-wrap items-center gap-1">${t.brand ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded bg-[#004B93] text-white">${escapeHtml(t.brand)}</span>` : ""}${t.isVor ? `<span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-rose-600 text-white">🚨 VOR</span>` : ""}${t.hotlineStatus || t.factoryTicketCode ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-900">${escapeHtml(t.factoryTicketCode || t.hotlineStatus)}</span>` : ""}
+                      <button type="button" draggable="false" ondragstart="event.preventDefault(); event.stopPropagation()" data-quick-case="${escapeHtml(t.id)}" onclick="event.stopPropagation(); openCaseQuickView(this.dataset.quickCase)" class="ml-auto inline-grid h-8 w-8 place-items-center rounded-full border border-amber-400 bg-amber-100 text-amber-950 hover:bg-amber-200 focus-visible:outline focus-visible:outline-2" aria-label="Vista rápida de ${escapeHtml(t.caseId)}" title="Vista rápida del caso"><i class="ph-bold ph-note-pencil" aria-hidden="true"></i></button></div>`}
                     <h4 class="text-xs sm:text-sm font-bold text-slate-900 leading-snug">${escapeHtml(t.title)}</h4>
                     <div class="text-[11px] font-semibold text-slate-500">${escapeHtml(t.subcategory)}</div>
                     ${!isEnt && hasFailureReport(t.caseId, t.sourceHotlineId) ? '<div class="text-[10px] font-bold text-indigo-800">Registrado como falla repetitiva</div>' : ""}
@@ -5064,10 +5553,66 @@
     function switchChatChannel(channel) { currentChatChannel = channel; document.getElementById("coordChannelBanner").classList.toggle("hidden", channel !== "coordinadores"); const t = state.tasks.find(x => x.id === currentDetailId); if (t) renderCaseChatMessages(t); }
     function renderCaseChatMessages(t) { const msgs = currentChatChannel === "coordinadores" ? (t.coordinatorMessages || []) : (t.chatMessages || []); document.getElementById("dChatMessagesList").innerHTML = msgs.length === 0 ? `<p class="text-xs text-slate-400 text-center py-2">Sin mensajes aún.</p>` : msgs.map(m => `<div class="p-2.5 rounded-xl bg-slate-100 text-xs"><strong>${escapeHtml(m.senderName)}</strong> (${escapeHtml(m.date)}): ${escapeHtml(m.text)}</div>`).join(""); }
     function sendCaseChatMessage(e) { e.preventDefault(); const t = state.tasks.find(x => x.id === currentDetailId); const inp = document.getElementById("newChatMsgInput"); if (!t || !inp.value.trim()) return; const text = inp.value.trim(); const entry = { senderId: currentSession.id, senderName: currentSession.name, date: new Date().toLocaleString(), text }; if (currentChatChannel === "coordinadores") t.coordinatorMessages.push(entry); else { t.chatMessages.push(entry); pushActivityNotification({ area: t.mode || "soporte", targetType: "case", targetId: t.id, message: `💬 ${currentSession.name} comentó en ${t.caseId}: "${text.substring(0, 60)}"` }); } inp.value = ""; saveLocalAndCloud(); renderCaseChatMessages(t); }
-    function addInternalNote(e) { e.preventDefault(); const t = state.tasks.find(x => x.id === currentDetailId); const inp = document.getElementById("newInternalNoteText"); if (!t || !inp.value.trim()) return; const text = inp.value.trim(); t.notes.push({ date: new Date().toLocaleString(), text: `${currentSession.name}: ${text}` }); pushActivityNotification({ area: t.mode || "soporte", targetType: "case", targetId: t.id, message: `${currentSession.name} registró avance en ${t.caseId}: "${text.substring(0, 65)}"` }); inp.value = ""; saveLocalAndCloud(); renderInternalNotes(t); }
+    let caseQuickId = "";
 
-    function renderInternalNotes(t) {
-      const box = document.getElementById("dInternalNotesList");
+    function openCaseQuickView(id) {
+      const task = state.tasks.find(item => item.id === id && (item.mode || "soporte") === "soporte");
+      if (!task || !currentSession) return;
+      caseQuickId = id;
+      document.getElementById("caseQuickCode").textContent = task.caseId;
+      document.getElementById("caseQuickTitle").textContent = task.title;
+      document.getElementById("caseQuickNoteForm").reset();
+      document.getElementById("caseQuickNoteStatus").textContent = "";
+      const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+      const fields = [
+        ["Marca", task.brand], ["Modelo", task.vehicleModel], ["VIN", task.vehicleVin],
+        ["Kilometraje", task.vehicleKm], ["N.º de orden (OR/OT)", task.orNumber],
+        ["Cliente", task.clientName || task.clientPortal?.clientName], ["Taller", task.workshop],
+        ["Códigos DTC / síntomas", task.dtcCodes]
+      ];
+      document.getElementById("caseQuickSummary").innerHTML = `
+        <div class="rounded-2xl border border-slate-200 p-3">
+          <p class="text-sm font-bold mb-1">${escapeHtml(task.status || "Sin estado")} · Avance ${progress}%</p>
+          <progress class="block w-full" value="${progress}" max="100" aria-label="Avance del caso"></progress>
+        </div>
+        <section class="rounded-2xl border border-slate-200 p-3">
+          <h3 class="text-sm font-extrabold">Descripción / alcance de la falla</h3>
+          <p class="whitespace-pre-wrap break-words mt-1 text-sm">${escapeHtml(task.description || "Sin descripción registrada.")}</p>
+        </section>
+        <section class="rounded-2xl border border-slate-200 p-3">
+          <h3 class="text-sm font-extrabold mb-2">Datos del vehículo y del caso</h3>
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-sm">
+            ${fields.map(([label,value]) => `<div><dt class="font-semibold">${label}</dt><dd class="break-words">${escapeHtml(String(value || "Sin registrar"))}</dd></div>`).join("")}
+          </dl>
+        </section>`;
+      renderInternalNotes(task, "caseQuickNotes");
+      document.getElementById("caseQuickDialog").showModal();
+    }
+
+    function addInternalNote(event) {
+      event.preventDefault();
+      const quick = event.currentTarget?.id === "caseQuickNoteForm";
+      const id = quick ? caseQuickId : currentDetailId;
+      const task = state.tasks.find(item => item.id === id);
+      const input = document.getElementById(quick ? "caseQuickNote" : "newInternalNoteText");
+      if (!currentSession || !task || !input.value.trim()) return;
+      const text = input.value.trim();
+      if (!Array.isArray(task.notes)) task.notes = [];
+      task.notes.push({ date: new Date().toLocaleString(), text: `${currentSession.name}: ${text}` });
+      pushActivityNotification({ area: task.mode || "soporte", targetType: "case", targetId: task.id,
+        message: `${currentSession.name} registró avance en ${task.caseId}: "${text.substring(0, 65)}"` });
+      input.value = "";
+      saveLocalAndCloud();
+      if (quick) {
+        renderInternalNotes(task, "caseQuickNotes");
+        document.getElementById("caseQuickNoteStatus").textContent = "Nota registrada.";
+        if (currentDetailId === id) renderInternalNotes(task);
+      } else renderInternalNotes(task);
+    }
+
+    function renderInternalNotes(t, listId = "dInternalNotesList") {
+      const box = document.getElementById(listId);
+      const editable = listId === "dInternalNotesList";
       const iNotes = Array.isArray(t.notes) ? t.notes : [];
       if (iNotes.length === 0) {
         box.innerHTML = `<p class="text-xs text-slate-400">Sin registros internos aún.</p>`;
@@ -5079,10 +5624,10 @@
           <div class="bg-white p-2.5 rounded-xl border border-slate-200 text-xs space-y-1">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[10px] text-slate-400 font-bold">${escapeHtml(n.date)}</span>
-              <div class="flex items-center gap-2">
+              ${editable ? `<div class="flex items-center gap-2">
                 <button type="button" onclick="editInternalNote(${realIdx})" class="text-blue-700 font-bold hover:underline">Editar</button>
                 <button type="button" onclick="deleteInternalNote(${realIdx})" class="text-red-600 font-bold hover:underline">Borrar</button>
-              </div>
+              </div>` : ""}
             </div>
             <p class="text-slate-800 whitespace-pre-line">${escapeHtml(n.text)}</p>
           </div>

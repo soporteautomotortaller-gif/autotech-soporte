@@ -5112,6 +5112,11 @@
           if (fbPend.length > 0) state.pendingUsers = fbPend;
           if (fbUsers.length > 0) state.users = fbUsers;
           if (driveRevision < localTrash.trashRevision) Object.assign(state, localTrash);
+          if (driveRevision === localTrash.trashRevision &&
+              Array.isArray(firebaseState?.tasks) && firebaseState.tasks.length > 0 &&
+              Array.isArray(data.state.tasks) && data.state.tasks.length === 0) {
+            state.tasks = localTrash.tasks;
+          }
           if (driveRevision === localTrash.trashRevision && fbTodos.length > 0) state.todos = fbTodos;
           if (fbCreds.length > 0) state.credentialsDb = fbCreds;
           if (firebaseState && (Number(firebaseState.trashRevision) || 0) === driveRevision &&
@@ -7892,4 +7897,3 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 </script>
 </body>
 </html>
-Mostrando index.html.

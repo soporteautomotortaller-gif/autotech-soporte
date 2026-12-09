@@ -790,6 +790,10 @@
           <select id="filterWorkshop" onchange="renderBoard()" class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-700 max-w-[210px]"></select>
         </div>
 
+        <div id="boardLoadNotice" hidden class="win-mica rounded-2xl border border-slate-200 px-4 py-3 text-sm flex flex-wrap items-center gap-3">
+          <span id="boardLoadMessage" role="status"></span>
+          <button id="boardLoadRetry" hidden type="button" onclick="loadBoardAtStartup()" class="rounded-lg border border-slate-300 px-3 py-1 font-bold">Reintentar</button>
+        </div>
         <div id="kanbanContainer" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5"></div>
       </section>
 
@@ -2981,6 +2985,15 @@
 
     let currentSession = null;
     let initialCloudLoad = Promise.resolve();
+    let boardStartupState = "ready";
+
+    async function loadBoardAtStartup() {
+      boardStartupState = "loading";
+      if (currentSession) renderBoard();
+      const loaded = await syncFromCloud(false);
+      boardStartupState = loaded ? "ready" : "error";
+      if (currentSession) renderBoard();
+    }
     let loginInProgress = false;
     let saveGeneration = 0;
     let firebaseSave = Promise.resolve();
@@ -4998,7 +5011,7 @@
         if (saved) state = { ...state, ...JSON.parse(saved) };
       } catch (error) {}
       normalizeStateData();
-      initialCloudLoad = syncFromCloud(false);
+      initialCloudLoad = loadBoardAtStartup();
       Promise.all([restoreTabSession(), initialCloudLoad]).then(() => {
         if (!currentSession) return;
         renderPlatformsQuickList();
@@ -5071,9 +5084,10 @@
     async function syncFromCloud(manual = false) {
       const icon = document.getElementById("syncIcon");
       if (icon) icon.className = "ph-bold ph-arrows-clockwise animate-spin text-blue-600";
+      let firebaseState;
       try {
         const generation = saveGeneration;
-        const firebaseState = await syncFirebaseRealtime();
+        firebaseState = await syncFirebaseRealtime();
         await driveSave;
         const res = await fetch(SCRIPT_URL, {
           method: "POST", body: JSON.stringify({ action: "loadState" }), signal: AbortSignal.timeout(10000)
@@ -5120,8 +5134,18 @@
           }
           if (manual) showToast("Sincronizado", "success");
         }
-        if (icon) icon.className = "ph-bold ph-cloud-check text-emerald-600";
-      } catch (e) { if (icon) icon.className = "ph-bold ph-cloud-check text-emerald-600"; }
+        const loaded = Boolean(Array.isArray(firebaseState?.tasks) || firebaseState?.taskCount === 0 ||
+          (generation === saveGeneration && (data.status === "ok" && Array.isArray(data.state?.tasks) || data.status === "empty" && firebaseState === null)));
+        if (loaded) {
+          try { localStorage.setItem("autotech_state_v5",JSON.stringify({ ...state, hotlineRequests: [] })); } catch (error) {}
+        }
+        if (icon) icon.className = loaded ? "ph-bold ph-cloud-check text-emerald-600" : "ph-bold ph-cloud-slash text-amber-600";
+        return loaded;
+      } catch (e) {
+        const loaded = Boolean(Array.isArray(firebaseState?.tasks) || firebaseState?.taskCount === 0);
+        if (icon) icon.className = loaded ? "ph-bold ph-cloud-check text-emerald-600" : "ph-bold ph-cloud-slash text-amber-600";
+        return loaded;
+      }
     }
 
     function openMasterSheet() { if (state.masterSheetUrl) window.open(state.masterSheetUrl, "_blank"); else fetch(SCRIPT_URL, { method: "POST", body: JSON.stringify({ action: "saveState", state: state }) }).then(r => r.json()).then(d => { if (d && d.masterSheetUrl) { state.masterSheetUrl = d.masterSheetUrl; window.open(state.masterSheetUrl, "_blank"); } }); }
@@ -5695,6 +5719,17 @@
     }
 
     function renderBoard() {
+      const container = document.getElementById("kanbanContainer");
+      const notice = document.getElementById("boardLoadNotice");
+      const hasCases = getFilteredModeTasks().length > 0;
+      notice.hidden = boardStartupState === "ready";
+      document.getElementById("boardLoadRetry").hidden = boardStartupState !== "error";
+      document.getElementById("boardLoadMessage").textContent = boardStartupState === "loading"
+        ? (hasCases ? "Mostrando los registros disponibles mientras se sincroniza el tablero…" : "Cargando los registros del tablero…")
+        : boardStartupState === "error" ? (hasCases ? "No se pudo sincronizar. Se muestran los registros disponibles." : "No se pudo cargar el tablero. Intenta nuevamente.") : "";
+      container.hidden = boardStartupState !== "ready" && !hasCases;
+      if (container.hidden) return;
+
       const q = (document.getElementById("searchInput").value || "").toLowerCase();
       const vorFilter = document.getElementById("filterVor").value;
       const stageFilter = document.getElementById("filterTrainingStage").value;
@@ -5717,7 +5752,7 @@
         return true;
       });
 
-      document.getElementById("kanbanContainer").innerHTML = BOARD_COLUMNS.map(col => {
+      container.innerHTML = BOARD_COLUMNS.map(col => {
         let colTasks = list.filter(t => t.status === col.id);
         const totalInColumn = colTasks.length;
 
@@ -7857,5 +7892,4 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 </script>
 </body>
 </html>
-
 Mostrando index.html.

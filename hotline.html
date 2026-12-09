@@ -464,7 +464,7 @@
       try {
         const response = await fetch(SCRIPT_URL, {
           method: "POST",
-          body: JSON.stringify({ action: "sendHotlineReceipt", requestId: request.id }),
+          body: JSON.stringify({ action: "hotlineSheetsReceipt", requestId: request.id }),
           signal: AbortSignal.timeout(50000)
         });
         const result = await response.json();
@@ -511,6 +511,12 @@
 
     function retryHotlineEvidenceBackup() {
       if (hotlineReceiptRequest) void backupHotlineEvidence(hotlineReceiptRequest);
+    }
+
+    function metadataForSheets(request) {
+      const metadata = { ...request };
+      delete metadata.evidence;
+      return metadata;
     }
 
     let hotlineUploadDraft;
@@ -581,22 +587,13 @@
         } else hotlineUploadDraft = { id:reqId, code:reqCode, fingerprint };
         newReq.id = reqId;
         newReq.requestCode = reqCode;
-        const evidenceList = evidence.map(({name,label}) => ({name,label}));
-        const reservation = { ...newReq, directDriveVersion:1, uploadPending:true, evidence:evidenceList };
-        reservation.summary = { ...reservation, summaryVersion:1 };
-        const res = await firebaseFetch(`${FIREBASE_DB_URL}/hotlineRequests/${reqId}.json?print=silent`, {
-          method: "PUT",
-          headers: { "Content-Type":"application/json", "if-match":"null_etag" },
-          body: JSON.stringify(reservation),
-          signal: AbortSignal.timeout(12000)
-        });
-        if (!res.ok && res.status !== 412) throw new Error("No se pudo registrar la solicitud en Firebase.");
         const upload = await fetch(SCRIPT_URL,{
-          method:"POST",body:JSON.stringify({action:"uploadHotlineDirect",requestId:reqId,photos:evidence.map(item=>item.url)}),
+          method:"POST",body:JSON.stringify({action:"hotlineSheetsSubmit",requestId:reqId,request:metadataForSheets(newReq),photos:evidence}),
           signal:AbortSignal.timeout(90000)
         });
         const result = await upload.json();
-        if (!upload.ok || result.status !== "ok") throw new Error(result.message || "No se pudo confirmar el guardado en Drive. Vuelve a pulsar Enviar.");
+        if (!upload.ok || result.status !== "ok") throw new Error(result.message || "No se pudo confirmar el guardado en Sheets y Drive. Vuelve a pulsar Enviar.");
+        reqCode = result.requestCode || reqCode;
         hotlineUploadDraft = null;
 
         document.getElementById("hotlineForm").classList.add("hidden");
@@ -1085,5 +1082,4 @@
   </script>
 </body>
 </html>
-
 Mostrando hotline.html.

@@ -3243,10 +3243,26 @@
           return;
         }
         if (!confirm("Se agregarán " + additions.length + " accesos sin claves. ¿Continuar?")) return;
-        state.credentialsDb = existing.concat(additions);
-        saveLocalAndCloud();
-        renderCredentialsTable();
-        showToast("Accesos agregados a la lista. Verificá el respaldo cuando termine el guardado.", "info");
+        const merged = existing.concat(additions);
+        state.credentialsDb = merged;
+        const button = document.getElementById("credentialImportButton");
+        button.disabled = true;
+        button.textContent = "Guardando accesos…";
+        try {
+          const saved = await saveLocalAndCloud({ deferCache: true });
+          if (!saved?.firebase) {
+            if (state.credentialsDb === merged) state.credentialsDb = existing;
+            showToast("La importación no se guardó. Sincronizá el tablero y volvé a intentarlo.", "error");
+          } else if (!saved.drive || saved.masterWarning) {
+            showToast("Los accesos se guardaron en Firebase. El respaldo o la planilla siguen pendientes.", "warning");
+          } else {
+            showToast("Importación confirmada en Firebase, Drive e Historial Maestro.", "success");
+          }
+          renderCredentialsTable();
+        } finally {
+          button.disabled = false;
+          button.textContent = "Importar accesos";
+        }
       } catch (error) {
         showToast("No se pudo importar. " + error.message, "error");
       }
@@ -5113,7 +5129,7 @@
       });
     }
 
-    function saveLocalAndCloud() {
+    function saveLocalAndCloud({ deferCache = false } = {}) {
       if (boardStartupState !== "ready" || boardSaveBlocked) {
         showToast("Guardado detenido. Recargá el tablero y verificá que los casos estén visibles.", "error");
         return;
@@ -5128,7 +5144,11 @@
       saveGeneration += 1;
       const cleanedTasks = buildLightweightTasksForFirebase(state.tasks || []);
       state.tasks = cleanedTasks;
-      try { localStorage.setItem("autotech_state_v5", JSON.stringify({ ...state, hotlineRequests: [] })); } catch (e) {}
+      const generation = saveGeneration;
+      const cacheState = () => {
+        try { localStorage.setItem("autotech_state_v5", JSON.stringify({ ...state, hotlineRequests: [] })); } catch (e) {}
+      };
+      if (!deferCache) cacheState();
 
       const syncRevision = crypto.randomUUID();
       const firebaseBody = JSON.stringify({
@@ -5173,12 +5193,13 @@
         const index = await buildFirebaseSyncIndex(board).catch(() => null);
         if (index) board.syncIndex = index;
         const response = await firebaseFetch(`${FIREBASE_DB_URL}/appState.json?print=silent`, {
-          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(board)
+          method: "PUT", signal: AbortSignal.timeout(45000), headers: { "Content-Type": "application/json" }, body: JSON.stringify(board)
         });
         if (!response.ok) throw new Error("Firebase rechazó el guardado.");
         firebaseRevision = syncRevision;
         firebaseBoardSnapshot = board;
         firebaseFullReadAt = Date.now();
+        if (deferCache && saveGeneration === generation) cacheState();
         return { revision: syncRevision, base: expectedFirebaseRevision };
       }).catch(error => {
         boardSaveBlocked = true;
@@ -5188,9 +5209,10 @@
       const firebaseWrite = firebaseSave;
       driveSave = driveSave.then(async () => {
         const saved = await firebaseWrite;
-        if (!saved) return;
+        if (!saved) return { firebase: false, drive: false };
         const response = await fetch(SCRIPT_URL, {
           method: "POST",
+          signal: AbortSignal.timeout(90000),
           body: JSON.stringify({
             action: "saveState",
             expectedDriveRevision: driveBoardRevision,
@@ -5202,9 +5224,12 @@
         driveBoardRevision = result.boardSaveRevision;
         if (result.masterSheetUrl) state.masterSheetUrl = result.masterSheetUrl;
         if (result.masterWarning) showToast(result.masterWarning, "error");
+        return { firebase: true, drive: true, masterWarning: result.masterWarning };
       }).catch(error => {
         showToast("Firebase guardó los casos, pero el respaldo en Drive falló. " + error.message, "error");
+        return { firebase: true, drive: false };
       });
+      return driveSave;
     }
 
     async function syncFromCloud(manual, updateProgress) {

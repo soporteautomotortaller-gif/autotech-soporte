@@ -3202,10 +3202,10 @@
       const file = input.files[0];
       input.value = "";
       if (!file || !isCurrentAdmin()) return;
-      if (boardStartupState !== "ready" || boardSaveBlocked) {
-        showToast("Esperá a que el tablero esté sincronizado antes de importar.", "error");
-        return;
-      }
+      const button = document.getElementById("credentialImportButton");
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = "Sincronizando tablero…";
       try {
         if (file.size > 500000) throw new Error("El archivo es demasiado grande.");
         const records = JSON.parse(await file.text());
@@ -3213,6 +3213,10 @@
         const clean = value => typeof value === "string" ? value.trim() : "";
         const key = record => [record.brand, record.platform, record.link, record.location]
           .map(value => clean(value).toLowerCase().replace(/[/]+$/, "")).join("|");
+        await loadBoardAtStartup();
+        if (!isCurrentAdmin() || boardStartupState !== "ready" || boardSaveBlocked) {
+          throw new Error("No se pudo cargar la versión actual del tablero.");
+        }
         const existing = state.credentialsDb || [];
         const known = new Set(existing.map(key));
         const additions = [];
@@ -3245,26 +3249,22 @@
         if (!confirm("Se agregarán " + additions.length + " accesos sin claves. ¿Continuar?")) return;
         const merged = existing.concat(additions);
         state.credentialsDb = merged;
-        const button = document.getElementById("credentialImportButton");
-        button.disabled = true;
         button.textContent = "Guardando accesos…";
-        try {
-          const saved = await saveLocalAndCloud({ deferCache: true });
-          if (!saved?.firebase) {
-            if (state.credentialsDb === merged) state.credentialsDb = existing;
-            showToast("La importación no se guardó. Sincronizá el tablero y volvé a intentarlo.", "error");
-          } else if (!saved.drive || saved.masterWarning) {
-            showToast("Los accesos se guardaron en Firebase. El respaldo o la planilla siguen pendientes.", "warning");
-          } else {
-            showToast("Importación confirmada en Firebase, Drive e Historial Maestro.", "success");
-          }
-          renderCredentialsTable();
-        } finally {
-          button.disabled = false;
-          button.textContent = "Importar accesos";
+        const saved = await saveLocalAndCloud({ deferCache: true });
+        if (!saved?.firebase) {
+          if (state.credentialsDb === merged) state.credentialsDb = existing;
+          showToast("La importación no se guardó. Revisá el aviso de sincronización.", "error");
+        } else if (!saved.drive || saved.masterWarning) {
+          showToast("Los accesos se guardaron en Firebase. El respaldo o la planilla siguen pendientes.", "warning");
+        } else {
+          showToast("Importación confirmada en Firebase, Drive e Historial Maestro.", "success");
         }
+        renderCredentialsTable();
       } catch (error) {
         showToast("No se pudo importar. " + error.message, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Importar accesos";
       }
     }
 

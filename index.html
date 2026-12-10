@@ -3580,9 +3580,10 @@
 
     async function performFirebaseSync(force) {
       const generation = saveGeneration;
+      let loadedBoard;
       try {
         await firebaseSave;
-        const signal = AbortSignal.timeout(10000);
+        const signal = AbortSignal.timeout(force ? 25000 : 10000);
         const now = Date.now();
         const readBoard = async () => {
           if (!force && firebaseFullReadAt) {
@@ -3664,6 +3665,7 @@
           if (objApp.clientPortalBaseUrl) state.clientPortalBaseUrl = objApp.clientPortalBaseUrl;
         }
         normalizeStateData();
+        loadedBoard = objApp;
         updateHotlineBadge();
         updatePendingBadge();
         updateMyTasksBadge();
@@ -3693,8 +3695,10 @@
         }
         if (activeTab === "tasks") renderTodos();
         if (activeTab === "completed") renderCompletedTab();
-        return objApp;
-      } catch (e) {}
+      } catch (error) {
+        console.warn("No se completó la actualización de Firebase.", error);
+      }
+      return generation === saveGeneration ? loadedBoard : undefined;
     }
 
     function syncVisibleFirebase() {
@@ -5236,8 +5240,9 @@
       const icon = document.getElementById("syncIcon");
       if (icon) icon.className = "ph-bold ph-arrows-clockwise animate-spin text-blue-600";
       let firebaseState;
+      let driveLoaded = false;
+      const generation = saveGeneration;
       try {
-        const generation = saveGeneration;
         firebaseState = await syncFirebaseRealtime();
         await driveSave;
         updateProgress("Consultando Drive…", 35);
@@ -5283,6 +5288,7 @@
           if (fbAdmin) state.adminConfig = fbAdmin;
           if (data.masterSheetUrl) state.masterSheetUrl = data.masterSheetUrl;
           normalizeStateData();
+          driveLoaded = Array.isArray(data.state.tasks);
           if (currentSession) {
             renderPlatformsQuickList(); syncSelectors(); renderAll(); refreshNotificationsUI();
             if (document.getElementById("trashModal").open) renderTrash();
@@ -5294,15 +5300,19 @@
           }
           if (manual) showToast("Sincronizado", "success");
         }
-        const loaded = Boolean(Array.isArray(firebaseState?.tasks) || firebaseState?.taskCount === 0 ||
-          (generation === saveGeneration && (data.status === "ok" && Array.isArray(data.state?.tasks) || data.status === "empty" && firebaseState === null)));
+        const loaded = generation === saveGeneration && Boolean(
+          Array.isArray(firebaseState?.tasks) || firebaseState?.taskCount === 0 ||
+          driveLoaded || (data.status === "empty" && firebaseState === null)
+        );
         if (loaded) {
           try { localStorage.setItem("autotech_state_v5",JSON.stringify({ ...state, hotlineRequests: [] })); } catch (error) {}
         }
         if (icon) icon.className = loaded ? "ph-bold ph-cloud-check text-emerald-600" : "ph-bold ph-cloud-slash text-amber-600";
         return loaded;
-      } catch (e) {
-        const loaded = Boolean(Array.isArray(firebaseState?.tasks) || firebaseState?.taskCount === 0);
+      } catch (error) {
+        console.warn("No se completó la actualización desde Drive.", error);
+        const loaded = generation === saveGeneration &&
+          Boolean(driveLoaded || Array.isArray(firebaseState?.tasks) || firebaseState?.taskCount === 0);
         if (icon) icon.className = loaded ? "ph-bold ph-cloud-check text-emerald-600" : "ph-bold ph-cloud-slash text-amber-600";
         return loaded;
       }

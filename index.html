@@ -691,7 +691,7 @@
               <i class="ph-bold ph-trash" aria-hidden="true"></i> <span class="hidden sm:inline">Papelera</span>
             </button>
 
-            <button id="glassSyncButton" onclick="syncFromCloud(true)" class="touch-target px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white border border-slate-300 text-xs font-semibold text-slate-700 flex items-center gap-1.5" title="Sincronizar Nube">
+            <button id="glassSyncButton" onclick="loadBoardAtStartup(true)" class="touch-target px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white border border-slate-300 text-xs font-semibold text-slate-700 flex items-center gap-1.5" title="Sincronizar Nube">
               <i id="syncIcon" class="ph-bold ph-cloud-check text-emerald-600"></i>
             </button>
 
@@ -792,6 +792,10 @@
 
         <div id="boardLoadNotice" hidden class="win-mica rounded-2xl border border-slate-200 px-4 py-3 text-sm flex flex-wrap items-center gap-3">
           <span id="boardLoadMessage" role="status"></span>
+          <div id="boardLoadProgress" hidden class="w-full max-w-sm space-y-1">
+            <progress id="boardLoadProgressBar" class="h-2 w-full accent-blue-700" max="100" aria-label="Avance estimado de carga del tablero"></progress>
+            <span id="boardLoadPercent" class="shrink-0 tabular-nums text-xs font-semibold"></span>
+          </div>
           <button id="boardLoadRetry" hidden type="button" onclick="loadBoardAtStartup()" class="rounded-lg border border-slate-300 px-3 py-1 font-bold">Reintentar</button>
         </div>
         <div id="kanbanContainer" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5"></div>
@@ -2986,16 +2990,31 @@
     let currentSession = null;
     let initialCloudLoad = Promise.resolve();
     let boardStartupState = "loading";
+    let boardLoadInFlight;
+    let boardLoadPhase = { message: "Consultando Firebase…", percent: 10 };
     let driveBoardRevision;
     let boardSaveBlocked = false;
 
-    async function loadBoardAtStartup() {
+    function updateBoardLoadPhase(message, percent) {
+      boardLoadPhase = { message, percent };
+      if (boardStartupState !== "loading") return;
+      document.getElementById("boardLoadMessage").textContent = message;
+      document.getElementById("boardLoadProgressBar").value = percent;
+      document.getElementById("boardLoadPercent").textContent = percent + " % estimado";
+    }
+
+    function loadBoardAtStartup(manual = false) {
+      if (boardLoadInFlight) return boardLoadInFlight;
       boardStartupState = "loading";
+      updateBoardLoadPhase("Consultando Firebase…", 10);
       if (currentSession) renderBoard();
-      const loaded = await syncFromCloud(false);
-      boardStartupState = loaded ? "ready" : "error";
-      if (loaded) boardSaveBlocked = false;
-      if (currentSession) renderBoard();
+
+      boardLoadInFlight = syncFromCloud(manual, updateBoardLoadPhase).then(loaded => {
+        boardStartupState = loaded ? "ready" : "error";
+        if (loaded) boardSaveBlocked = false;
+        if (currentSession) renderBoard();
+      }).finally(() => { boardLoadInFlight = undefined; });
+      return boardLoadInFlight;
     }
     let loginInProgress = false;
     let saveGeneration = 0;
@@ -5132,7 +5151,7 @@
       });
     }
 
-    async function syncFromCloud(manual = false) {
+    async function syncFromCloud(manual, updateProgress) {
       const icon = document.getElementById("syncIcon");
       if (icon) icon.className = "ph-bold ph-arrows-clockwise animate-spin text-blue-600";
       let firebaseState;
@@ -5140,10 +5159,13 @@
         const generation = saveGeneration;
         firebaseState = await syncFirebaseRealtime();
         await driveSave;
+        updateProgress("Consultando Drive…", 35);
         const res = await fetch(SCRIPT_URL, {
-          method: "POST", body: JSON.stringify({ action: "loadState" }), signal: AbortSignal.timeout(10000)
+          method: "POST", body: JSON.stringify({ action: "loadState" }), signal: AbortSignal.timeout(45000)
         });
+        updateProgress("Cargando la respuesta de Drive…", 70);
         const data = await res.json();
+        updateProgress("Preparando el tablero…", 90);
         if (generation === saveGeneration && data.status === "ok" && data.state) {
           driveBoardRevision = data.state.boardSaveRevision;
           const localTrash = {
@@ -5784,8 +5806,9 @@
       const hasCases = getFilteredModeTasks().length > 0;
       notice.hidden = boardStartupState === "ready";
       document.getElementById("boardLoadRetry").hidden = boardStartupState !== "error";
+      document.getElementById("boardLoadProgress").hidden = boardStartupState !== "loading";
       document.getElementById("boardLoadMessage").textContent = boardStartupState === "loading"
-        ? (hasCases ? "Mostrando los registros disponibles mientras se sincroniza el tablero…" : "Cargando los registros del tablero…")
+        ? boardLoadPhase.message
         : boardStartupState === "error" ? (hasCases ? "No se pudo sincronizar. Se muestran los registros disponibles." : "No se pudo cargar el tablero. Intenta nuevamente.") : "";
       container.hidden = boardStartupState !== "ready" && !hasCases;
       if (container.hidden) return;

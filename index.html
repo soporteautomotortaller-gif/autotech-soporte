@@ -993,6 +993,8 @@
           </div>
         </div>
         <div class="flex items-center gap-2">
+          <input type="file" id="credentialImportFile" accept=".json,application/json" hidden onchange="importCredentialRecords(this)">
+          <button type="button" id="credentialImportButton" hidden onclick="document.getElementById('credentialImportFile').click()" class="px-3 py-2 rounded-xl bg-white text-slate-900 text-xs font-bold">Importar accesos</button>
           <button type="button" onclick="exportCredentialsExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm">
             <i class="ph-bold ph-microsoft-excel-logo text-base"></i> Descargar Excel
           </button>
@@ -3194,8 +3196,62 @@
     // =========================================================================
     // BASE DE DATOS DE ACCESOS, CREDENCIALES, UBICACIÓN (PC/NOTEBOOK) Y NOTAS
     // =========================================================================
-    function openCredentialsModal() { resetCredentialForm(); renderCredentialsTable(); document.getElementById("credentialsModal").classList.remove("hidden"); }
+    function openCredentialsModal() { document.getElementById("credentialImportButton").hidden = !isCurrentAdmin(); resetCredentialForm(); renderCredentialsTable(); document.getElementById("credentialsModal").classList.remove("hidden"); }
     function resetCredentialForm() { document.getElementById("editCredId").value = ""; document.getElementById("crBrand").value = ""; document.getElementById("crPlatform").value = ""; document.getElementById("crLink").value = ""; document.getElementById("crUserId").value = ""; document.getElementById("crPassword").value = ""; document.getElementById("crLocation").value = ""; document.getElementById("crNote").value = ""; document.getElementById("credFormTitle").textContent = "Nuevo Registro de Acceso"; document.getElementById("btnSaveCredText").textContent = "Guardar en Base de Datos y Drive"; document.getElementById("btnCancelCredEdit").classList.add("hidden"); }
+    async function importCredentialRecords(input) {
+      const file = input.files[0];
+      input.value = "";
+      if (!file || !isCurrentAdmin()) return;
+      if (boardStartupState !== "ready" || boardSaveBlocked) {
+        showToast("Esperá a que el tablero esté sincronizado antes de importar.", "error");
+        return;
+      }
+      try {
+        if (file.size > 500000) throw new Error("El archivo es demasiado grande.");
+        const records = JSON.parse(await file.text());
+        if (!Array.isArray(records) || !records.length) throw new Error("El archivo no contiene accesos.");
+        const clean = value => typeof value === "string" ? value.trim() : "";
+        const key = record => [record.brand, record.platform, record.link, record.location]
+          .map(value => clean(value).toLowerCase().replace(/[/]+$/, "")).join("|");
+        const existing = state.credentialsDb || [];
+        const known = new Set(existing.map(key));
+        const additions = [];
+        for (const record of records) {
+          if (!record || !clean(record.brand)) throw new Error("Hay un registro sin marca.");
+          const parsed = new URL(clean(record.link));
+          if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password ||
+              /['"<>]/.test(parsed.href)) throw new Error("Hay un enlace inválido.");
+          const item = {
+            id: crypto.randomUUID(),
+            brand: clean(record.brand),
+            platform: clean(record.platform),
+            link: parsed.origin + parsed.pathname,
+            location: clean(record.location),
+            note: clean(record.note),
+            userId: "",
+            password: "",
+            createdBy: currentSession.name,
+            createdAt: new Date().toLocaleString("es-PY")
+          };
+          const identity = key(item);
+          if (known.has(identity)) continue;
+          known.add(identity);
+          additions.push(item);
+        }
+        if (!additions.length) {
+          showToast("Estos accesos ya están cargados.", "warning");
+          return;
+        }
+        if (!confirm("Se agregarán " + additions.length + " accesos sin claves. ¿Continuar?")) return;
+        state.credentialsDb = existing.concat(additions);
+        saveLocalAndCloud();
+        renderCredentialsTable();
+        showToast("Accesos agregados a la lista. Verificá el respaldo cuando termine el guardado.", "info");
+      } catch (error) {
+        showToast("No se pudo importar. " + error.message, "error");
+      }
+    }
+
     function saveCredentialRecord(e) { e.preventDefault(); const editId = document.getElementById("editCredId").value; const brand = document.getElementById("crBrand").value.trim(); const platform = document.getElementById("crPlatform").value.trim(); const link = document.getElementById("crLink").value.trim(); const userId = document.getElementById("crUserId").value.trim(); const password = document.getElementById("crPassword").value.trim(); const location = document.getElementById("crLocation").value.trim(); const note = document.getElementById("crNote").value.trim(); if (!Array.isArray(state.credentialsDb)) state.credentialsDb = []; if (editId) { const rec = state.credentialsDb.find(x => x.id === editId); if (rec) Object.assign(rec, { brand, platform, link, userId, password, location, note, updatedAt: new Date().toLocaleString(), updatedBy: currentSession ? currentSession.name : "Usuario" }); showToast("Registro actualizado", "success"); } else { state.credentialsDb.unshift({ id: "cred_" + Date.now(), brand, platform, link, userId, password, location, note, createdAt: new Date().toLocaleString(), createdBy: currentSession ? currentSession.name : "Usuario" }); showToast("Acceso guardado en Base de Datos y Drive", "success"); } resetCredentialForm(); saveLocalAndCloud(); renderCredentialsTable(); }
     function editCredentialRecord(id) { const rec = (state.credentialsDb || []).find(x => x.id === id); if (!rec) return; document.getElementById("editCredId").value = rec.id; document.getElementById("crBrand").value = rec.brand || ""; document.getElementById("crPlatform").value = rec.platform || ""; document.getElementById("crLink").value = rec.link || ""; document.getElementById("crUserId").value = rec.userId || ""; document.getElementById("crPassword").value = rec.password || ""; document.getElementById("crLocation").value = rec.location || ""; document.getElementById("crNote").value = rec.note || ""; document.getElementById("credFormTitle").textContent = `Editando Acceso: ${rec.brand}`; document.getElementById("btnSaveCredText").textContent = "Actualizar Registro"; document.getElementById("btnCancelCredEdit").classList.remove("hidden"); }
     function deleteCredentialRecord(id) { if (!confirm("¿Eliminar este registro de acceso?")) return; state.credentialsDb = (state.credentialsDb || []).filter(x => x.id !== id); saveLocalAndCloud(); renderCredentialsTable(); }
